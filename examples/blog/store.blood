@@ -1,0 +1,170 @@
+namespace blog;
+
+pub struct Post {
+    pub slug: str
+    pub title: str
+    pub date: str
+    pub summary: str
+    pub tags: Vec<str>
+    pub body: str
+}
+
+pub struct BlogStore {
+    pub posts: Vec<Post>
+}
+
+pub enum StoreError { InvalidFrontmatter { file: str } }
+
+/// Load every `.md` file in `dir`, parse its frontmatter, and sort newest-first.
+pub fn BlogStore.load(dir: str) -> BlogStore
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, StoreError }
+{
+    let entries = std.sys.Fs.list(dir)?
+    let posts: Vec<Post> = []
+    for entry in entries {
+        if !entry.name.ends_with(".md") { continue }
+        let path = std.path.join(dir, entry.name)
+        let raw = std.sys.Fs.read_text(path)?
+        posts.push(parse_post(entry.name, raw)?)
+    }
+    // Sort by date descending, then slug ascending for deterministic order.
+    posts.sort_by { a, b =>
+        let by_date = std.text.cmp(b.date, a.date)
+        if by_date != .Equal { by_date } else { std.text.cmp(a.slug, b.slug) }
+    }
+    BlogStore { posts }
+}
+
+pub fn BlogStore.find(store: BlogStore, slug: str) -> Option<Post> {
+    for post in store.posts {
+        if post.slug == slug { return .Some(post.clone()) }
+    }
+    .None
+}
+
+pub fn BlogStore.tags(store: BlogStore) -> Vec<str> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<str> = []
+    for post in store.posts {
+        for tag in post.tags {
+            if seen.insert(tag.clone()) { out.push(tag.clone()) }
+        }
+    }
+    out.sort_by { a, b => std.text.cmp(a, b) }
+    out
+}
+
+pub fn BlogStore.by_tag(store: BlogStore, tag: str) -> Vec<Post> {
+    let needle = std.text.lower(tag)
+    let out: Vec<Post> = []
+    for post in store.posts {
+        for t in post.tags {
+            if t == needle {
+                out.push(post.clone())
+                break
+            }
+        }
+    }
+    out
+}
+
+pub fn BlogStore.search(store: BlogStore, query: str) -> Vec<Post> {
+    let needle = std.text.lower(query.trim())
+    if needle.is_empty() { return [] }
+    let out: Vec<Post> = []
+    for post in store.posts {
+        let matched = std.text.lower(post.title).contains(needle) ||
+            std.text.lower(post.summary).contains(needle) ||
+            std.text.lower(post.body).contains(needle) ||
+            has_tag_match(post.tags, needle)
+        if matched { out.push(post.clone()) }
+    }
+    out
+}
+
+priv fn has_tag_match(tags: Vec<str>, needle: str) -> bool {
+    for tag in tags {
+        if tag.contains(needle) { return true }
+    }
+    false
+}
+
+/// Strip `.md` and an optional leading `YYYY-MM-DD-` date prefix from a filename.
+pub fn slug_from_filename(filename: str) -> str {
+    let stem = if filename.ends_with(".md") {
+        filename[0..filename.len() - 3].clone()
+    } else {
+        filename.clone()
+    }
+    if stem.len() > 11 &&
+        is_digits(stem[0..4]) && stem.byte(4) == 45 &&
+        is_digits(stem[5..7]) && stem.byte(7) == 45 &&
+        is_digits(stem[8..10]) && stem.byte(10) == 45
+    {
+        return stem[11..stem.len()].clone()
+    }
+    stem
+}
+
+priv fn is_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+/// Parse a Markdown file with `---` frontmatter (`title`, `date`, `summary`, `tags`).
+pub fn parse_post(filename: str, source: str) -> Post fails { StoreError } {
+    let normalized = source.replace("\r\n", "\n")
+    let lines = normalized.lines()
+    if lines.is_empty() || lines[0].trim() != "---" {
+        fail .InvalidFrontmatter { file: filename.clone() }
+    }
+    let title = ""
+    let date = ""
+    let summary = ""
+    let tags: Vec<str> = []
+    let body_start: u64 = lines.len()
+    let i: u64 = 1
+    while i < lines.len() {
+        if lines[i].trim() == "---" {
+            body_start = i + 1
+            break
+        }
+        let line = lines[i]
+        let colon = line.find(":") ?? fail .InvalidFrontmatter { file: filename.clone() }
+        let key = line[0..colon].clone().trim()
+        let value = line[colon + 1..line.len()].clone().trim()
+        match key {
+            "title" => title = value,
+            "date" => date = value,
+            "summary" => summary = value,
+            "tags" => {
+                for raw_tag in value.split(",") {
+                    let clean = std.text.lower(raw_tag.trim())
+                    if !clean.is_empty() { tags.push(clean) }
+                }
+            },
+            _ => (),
+        }
+        i += 1
+    }
+    if body_start == lines.len() || title.is_empty() {
+        fail .InvalidFrontmatter { file: filename.clone() }
+    }
+    let body_lines: Vec<str> = []
+    for j in body_start..lines.len() {
+        body_lines.push(lines[j].clone())
+    }
+    let body = std.text.join(body_lines, "\n").trim()
+    Post {
+        slug: slug_from_filename(filename),
+        title,
+        date,
+        summary,
+        tags,
+        body,
+    }
+}

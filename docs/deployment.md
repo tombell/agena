@@ -33,7 +33,8 @@ Because Blood's manifest requires platform-specific `-I` / `-L` flags for non-st
 | [pkg/agena](../pkg/agena) | Protocol, router, Gemtext, static files, and native TLS runtime |
 | [pkg/agena/testing](../pkg/agena/testing) | In-memory response capture for application tests |
 | [examples/hello](../examples/hello) | Minimal two-route starter and test |
-| [examples/capsule](../examples/capsule) | Full server, blog, input prompt, `/whoami`, and static files example |
+| [examples/blog](../examples/blog) | Full Markdown-backed blog (frontmatter, tags, search, static assets) |
+| [examples/capsule](../examples/capsule) | Protocol and runtime showcase (`/input`, `/whoami`, static files) |
 
 Run workspace checks from the repository root with Blood `0.0.20`:
 
@@ -42,6 +43,7 @@ blood test
 blood check
 blood lint
 blood build hello.main -o hello
+blood build blog.main -o blog
 blood build capsule.main -o agena
 ```
 

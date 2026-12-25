@@ -1,0 +1,93 @@
+namespace blog;
+
+priv fn sample_store() -> BlogStore fails { StoreError } {
+    let p1 = parse_post("2026-12-20-hello-gemini.md", """
+---
+title: Hello Gemini
+date: 2026-12-20
+summary: First note from Geminispace.
+tags: gemini, intro
+---
+
+Welcome to **Geminispace** with `inline code`.
+
+## Highlights
+
+* Fast and tiny
+* No scripts
+
+> Keep it simple.
+
+Read the [spec](https://geminiprotocol.net/docs/protocol-specification.gmi).
+
+```blood
+let x = 1
+```
+""")?
+    let p2 = parse_post("2026-12-24-blood-notes.md", """
+---
+title: Blood Notes
+date: 2026-12-24
+summary: Building capsules in Blood.
+tags: blood, gemini
+---
+
+Second post body.
+""")?
+    BlogStore { posts: [p2, p1] }
+}
+
+test "markdown posts render headings, lists, quotes, code blocks, and links as gemtext" {
+    let store = sample_store()?
+    let app = routes("localhost", 1965)?
+    let reply = app.request("/posts/hello-gemini") { r, req => dispatch(r, req, store) }
+    let res = agena.testing.capture(reply)?
+    assert res.status == 20
+    assert res.meta == "text/gemini"
+    let body = res.text()?
+    assert body.contains("# Hello Gemini\nPublished 2026-12-20\n")
+    assert body.contains("Welcome to Geminispace with `inline code`.")
+    assert body.contains("## Highlights\n\n* Fast and tiny\n* No scripts")
+    assert body.contains("> Keep it simple.")
+    assert body.contains("=> https://geminiprotocol.net/docs/protocol-specification.gmi spec")
+    assert body.contains("```blood\nlet x = 1\n```")
+    assert body.contains("=> /tags/gemini #gemini")
+}
+
+test "blog routes serve home, archive, tags, search prompt, and 51 on misses" {
+    let store = sample_store()?
+    let app = routes("localhost", 1965)?
+
+    let home = agena.testing.capture(app.request("/") { r, req => dispatch(r, req, store) })?
+    assert home.status == 20
+    assert home.text()?.contains("=> /posts/blood-notes 2026-12-24 — Blood Notes")
+
+    let prompt = agena.testing.capture(app.request("/search") { r, req => dispatch(r, req, store) })?
+    assert prompt.status == 10 && prompt.meta == "Search posts"
+
+    let found = agena.testing.capture(app.request("/search?Geminispace") { r, req => dispatch(r, req, store) })?
+    assert found.status == 20
+    assert found.text()?.contains("=> /posts/hello-gemini 2026-12-20 — Hello Gemini")
+
+    let tag = agena.testing.capture(app.request("/tags/blood") { r, req => dispatch(r, req, store) })?
+    assert tag.status == 20
+    assert tag.text()?.contains("=> /posts/blood-notes")
+
+    let missing_post = app.request("/posts/does-not-exist") { r, req => dispatch(r, req, store) }
+    assert missing_post.status() == 51
+    let missing_tag = app.request("/tags/nope") { r, req => dispatch(r, req, store) }
+    assert missing_tag.status() == 51
+}
+
+test "store loads markdown files from disk and sorts newest-first" {
+    provide { std.sys.MemFs() } {
+        std.sys.Fs.make_dir_all("posts")?
+        std.sys.write_text("posts/2026-01-01-older.md", "---\ntitle: Older\ndate: 2026-01-01\ntags: a\n---\nOld body\n")?
+        std.sys.write_text("posts/2026-05-01-newer.md", "---\ntitle: Newer\ndate: 2026-05-01\ntags: b\n---\nNew body\n")?
+        std.sys.write_text("posts/ignore.txt", "not markdown")?
+        let store = BlogStore.load("posts")?
+        assert store.posts.len() == 2
+        assert store.posts[0].slug == "newer"
+        assert store.posts[1].slug == "older"
+    }
+}

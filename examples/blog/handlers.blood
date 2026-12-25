@@ -1,0 +1,176 @@
+namespace blog;
+
+@derive(Copy)
+pub enum Route { Home, Posts, Post, Tags, Tag, Search, About }
+
+pub fn routes(host: str, port: u16) -> agena.App<Route> fails { agena.RequestError, agena.RouteError } {
+    let app: agena.App<Route> = agena.App.new(host, port)?
+    app.route("/", .Home)?
+    app.route("/posts", .Posts)?
+    app.route("/posts/:slug", .Post)?
+    app.route("/tags", .Tags)?
+    app.route("/tags/:tag", .Tag)?
+    app.route("/search", .Search)?
+    app.route("/about", .About)?
+    app
+}
+
+pub fn dispatch(route: Route, req: agena.Request, store: BlogStore) -> agena.Response {
+    match route {
+        .Home => home_page(store) ?? agena.handler_failed(),
+        .Posts => archive_page(store) ?? agena.handler_failed(),
+        .Post => post_page(req, store) ?? agena.handler_failed(),
+        .Tags => tags_page(store) ?? agena.handler_failed(),
+        .Tag => tag_page(req, store) ?? agena.handler_failed(),
+        .Search => search_page(req, store) ?? agena.handler_failed(),
+        .About => about_page(store) ?? agena.handler_failed(),
+    }
+}
+
+priv fn home_page(store: BlogStore) -> agena.Response fails { agena.DocumentError } {
+    let doc = agena.Document.new()
+    doc.heading("Agena Markdown Blog")
+    doc.blank()
+    doc.text("A Gemini blog capsule rendered from Markdown files on disk.")
+    doc.blank()
+    doc.subheading("Recent posts")
+    if store.posts.is_empty() {
+        doc.text("No posts found.")
+    } else {
+        let count = std.num.min(store.posts.len(), 5)
+        for i in 0..count {
+            let post = store.posts[i]
+            let label = if post.date.is_empty() { post.title.clone() } else { "${post.date} — ${post.title}" }
+            doc.link("/posts/${post.slug}", label)?
+        }
+    }
+    doc.blank()
+    doc.subheading("Explore")
+    doc.link("/posts", "All posts (${store.posts.len()})")?
+    doc.link("/tags", "Browse by tag")?
+    doc.link("/search", "Search posts")?
+    doc.link("/about", "About this capsule")?
+    doc.link("/assets/colophon.txt", "Colophon (static file)")?
+    agena.document(doc)
+}
+
+priv fn archive_page(store: BlogStore) -> agena.Response fails { agena.DocumentError } {
+    let doc = agena.Document.new()
+    doc.heading("All posts")
+    doc.blank()
+    if store.posts.is_empty() {
+        doc.text("No posts yet.")
+    } else {
+        for post in store.posts {
+            let label = if post.date.is_empty() { post.title.clone() } else { "${post.date} — ${post.title}" }
+            doc.link("/posts/${post.slug}", label)?
+            if !post.summary.is_empty() { doc.quote(post.summary) }
+        }
+    }
+    doc.blank()
+    doc.link("/", "Home")?
+    agena.document(doc)
+}
+
+priv fn post_page(req: agena.Request, store: BlogStore) -> agena.Response fails { agena.DocumentError } {
+    let slug = req.param("slug") ?? ""
+    let .Some(post) = store.find(slug) else {
+        return agena.not_found("Post not found")
+    }
+    let doc = agena.Document.new()
+    doc.heading(post.title)
+    if !post.date.is_empty() {
+        doc.text("Published ${post.date}")
+    }
+    doc.blank()
+    render_markdown(post.body, mut doc)
+    if !post.tags.is_empty() {
+        doc.blank()
+        doc.subheading("Tags")
+        for tag in post.tags {
+            doc.link("/tags/$tag", "#$tag")?
+        }
+    }
+    doc.blank()
+    doc.link("/posts", "All posts")?
+    doc.link("/", "Home")?
+    agena.document(doc)
+}
+
+priv fn tags_page(store: BlogStore) -> agena.Response fails { agena.DocumentError } {
+    let doc = agena.Document.new()
+    doc.heading("Tags")
+    doc.blank()
+    let tags = store.tags()
+    if tags.is_empty() {
+        doc.text("No tags yet.")
+    } else {
+        for tag in tags {
+            let count = store.by_tag(tag).len()
+            doc.link("/tags/$tag", "#$tag ($count)")?
+        }
+    }
+    doc.blank()
+    doc.link("/", "Home")?
+    agena.document(doc)
+}
+
+priv fn tag_page(req: agena.Request, store: BlogStore) -> agena.Response fails { agena.DocumentError } {
+    let tag = req.param("tag") ?? ""
+    let matches = store.by_tag(tag)
+    if matches.is_empty() {
+        return agena.not_found("No posts for tag")
+    }
+    let doc = agena.Document.new()
+    doc.heading("Tag: #$tag")
+    doc.blank()
+    for post in matches {
+        let label = if post.date.is_empty() { post.title.clone() } else { "${post.date} — ${post.title}" }
+        doc.link("/posts/${post.slug}", label)?
+    }
+    doc.blank()
+    doc.link("/tags", "All tags")?
+    doc.link("/", "Home")?
+    agena.document(doc)
+}
+
+priv fn search_page(req: agena.Request, store: BlogStore) -> agena.Response fails { agena.DocumentError } {
+    let input = req.input() catch {
+        std.Malformed { .. } => { return agena.bad_request("Invalid UTF-8 query") }
+    }
+    let .Some(query) = input else {
+        return agena.input("Search posts")
+    }
+    let matches = store.search(query)
+    let doc = agena.Document.new()
+    doc.heading("Search results")
+    doc.blank()
+    doc.quote(query)
+    doc.blank()
+    if matches.is_empty() {
+        doc.text("No posts matched your query.")
+    } else {
+        for post in matches {
+            let label = if post.date.is_empty() { post.title.clone() } else { "${post.date} — ${post.title}" }
+            doc.link("/posts/${post.slug}", label)?
+        }
+    }
+    doc.blank()
+    doc.link("/search", "Search again")?
+    doc.link("/", "Home")?
+    agena.document(doc)
+}
+
+priv fn about_page(store: BlogStore) -> agena.Response fails { agena.DocumentError } {
+    let doc = agena.Document.new()
+    doc.heading("About this blog")
+    doc.blank()
+    doc.text("Built with Agena in Blood. Posts are loaded from Markdown files with frontmatter and converted to Gemtext using Blood's md parser.")
+    doc.blank()
+    doc.item("Loaded ${store.posts.len()} post(s) across ${store.tags().len()} tag(s).")
+    doc.item("Supports dynamic routes, native Gemini search input, and static asset mounts.")
+    doc.blank()
+    doc.link("/posts", "Browse posts")?
+    doc.link("/", "Home")?
+    agena.document(doc)
+}

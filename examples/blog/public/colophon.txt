@@ -1,0 +1,4 @@
+Agena Blog Example
+==================
+
+Served as a static text/plain asset under /assets/colophon.txt alongside dynamic Markdown-backed Gemtext routes.

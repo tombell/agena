@@ -1,0 +1,149 @@
+namespace blog;
+
+priv struct LinkRef {
+    target: str
+    label: str
+}
+
+@derive(Copy)
+priv struct RenderState {
+    quote_depth: u64 = 0
+    list_depth: u64 = 0
+    need_blank: bool = false
+}
+
+/// Convert CommonMark Markdown into Gemtext lines on `doc`.
+/// Inline links and images are emitted as Gemtext `=>` link lines right after
+/// the paragraph, list item, or quote that references them.
+pub fn render_markdown(source: str, mut doc: agena.Document) {
+    let stream = md.EventStream.new(.CommonMark)
+    let state = RenderState {}
+    stream.feed(source) { batch, mut inlines => apply_batch(batch, mut inlines, mut state, mut doc) }
+    stream.finish() { batch, mut inlines => apply_batch(batch, mut inlines, mut state, mut doc) }
+}
+
+priv fn apply_batch(batch: md.Batch, mut inlines: md.Inlines, mut state: RenderState, mut doc: agena.Document) {
+    for event in batch.events {
+        match event {
+            .Quote { count } => {
+                if state.quote_depth == 0 && state.need_blank { doc.blank() }
+                state.quote_depth += count
+                state.need_blank = false
+            },
+            .EndQuote { count } => {
+                state.quote_depth = if state.quote_depth > count { state.quote_depth - count } else { 0 }
+                if state.quote_depth == 0 { state.need_blank = true }
+            },
+            .Item { .. } => {
+                if state.list_depth == 0 && state.need_blank { doc.blank() }
+                state.list_depth += 1
+                state.need_blank = false
+            },
+            .EndItem => {
+                if state.list_depth > 0 { state.list_depth -= 1 }
+            },
+            .EndList { count, .. } => {
+                state.list_depth = if state.list_depth > count { state.list_depth - count } else { 0 }
+                if state.list_depth == 0 { state.need_blank = true }
+            },
+            .Heading { level, text } => {
+                if state.need_blank { doc.blank() }
+                let (plain, links) = flatten_inlines(text.slice(batch.text), mut inlines)
+                if level <= 1 { doc.heading(plain) }
+                else if level == 2 { doc.subheading(plain) }
+                else { doc.minor_heading(plain) }
+                emit_links(links, mut doc)
+                state.need_blank = true
+            },
+            .Para { text, .. } => {
+                if state.need_blank && state.list_depth == 0 && state.quote_depth == 0 { doc.blank() }
+                let (plain, links) = flatten_inlines(text.slice(batch.text), mut inlines)
+                if !plain.is_empty() {
+                    if state.quote_depth > 0 { doc.quote(plain) }
+                    else if state.list_depth > 0 { doc.item(plain) }
+                    else { doc.text(plain) }
+                }
+                emit_links(links, mut doc)
+                state.need_blank = state.list_depth == 0 && state.quote_depth == 0
+            },
+            .Code { info, text } => {
+                if state.need_blank { doc.blank() }
+                let alt = std.text.from_utf8_slice(info.slice(batch.text)) ?? ""
+                let body = std.text.from_utf8_slice(text.slice(batch.text)) ?? ""
+                let trimmed = if body.ends_with("\n") { body[0..body.len() - 1].clone() } else { body }
+                doc.preformatted(trimmed, alt.trim()) catch {
+                    agena.DocumentError.EmbeddedFence | agena.DocumentError.InvalidLink => {
+                        doc.text(trimmed)
+                    }
+                }
+                state.need_blank = true
+            },
+            .Rule => {
+                if state.need_blank { doc.blank() }
+                doc.text("---")
+                state.need_blank = true
+            },
+            .Raw { .. } | .Table { .. } => (),
+        }
+    }
+}
+
+priv fn flatten_inlines(raw: [u8], mut inlines: md.Inlines) -> (str, Vec<LinkRef>) {
+    let out = ""
+    let links: Vec<LinkRef> = []
+    let in_link = false
+    let link_dest = ""
+    let link_label = ""
+
+    inlines.parse(raw) { token =>
+        match token {
+            .Text { text } => {
+                let s = std.text.from_utf8_slice(text) ?? ""
+                out.push(s)
+                if in_link { link_label.push(s) }
+            },
+            .Code { text } => {
+                let s = std.text.from_utf8_slice(text) ?? ""
+                out.push("`")
+                out.push(s)
+                out.push("`")
+                if in_link { link_label.push(s) }
+            },
+            .Break { .. } => {
+                out.push(" ")
+                if in_link { link_label.push(" ") }
+            },
+            .Link { dest, .. } | .Image { dest, .. } => {
+                in_link = true
+                link_dest = std.text.from_utf8_slice(dest) ?? ""
+                link_label = ""
+            },
+            .EndLink | .EndImage => {
+                if in_link && !link_dest.is_empty() {
+                    links.push(LinkRef { target: link_dest.clone(), label: link_label.trim() })
+                }
+                in_link = false
+                link_dest = ""
+                link_label = ""
+            },
+            .Autolink { kind, text, .. } => {
+                let s = std.text.from_utf8_slice(text) ?? ""
+                out.push(s)
+                let target = match kind {
+                    .Email => "mailto:$s",
+                    .Www => "https://$s",
+                    _ => s.clone(),
+                }
+                links.push(LinkRef { target, label: "" })
+            },
+            .Open { .. } | .Close { .. } | .Html { .. } => (),
+        }
+    }
+    (out.trim(), links)
+}
+
+priv fn emit_links(links: Vec<LinkRef>, mut doc: agena.Document) {
+    for link in links {
+        doc.link(link.target, link.label) ?? ()
+    }
+}

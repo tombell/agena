@@ -20,7 +20,17 @@ blood build hello.main -o hello
 # Hello, Ada!
 ```
 
-To try the full example (blog, search input, `/whoami`, static files):
+To try the Markdown blog example (posts loaded from `.md` files, tags, search, and static assets):
+
+```fish
+blood build blog.main -o blog
+./blog --request /
+./blog --request /posts/writing-gemtext-from-markdown
+./blog --request '/search?Geminispace'
+./blog --request /assets/colophon.txt
+```
+
+To try the feature-showcase example (`capsule`, including `/whoami` and `/input`):
 
 ```fish
 blood build capsule.main -o agena
@@ -196,4 +206,4 @@ Pass `--config examples/capsule/server.json`, `--bind ::1 --host '[::1]'`, `--po
 - [Protocol, routing, and Gemtext](docs/protocol.md) — URI rules, status codes, routing precedence, and Gemtext escaping
 - [Server runtime and static files](docs/runtime.md) — event loop, timeouts, `ServerConfig`, path containment, and streaming
 - [Deployment, TLS backends, and development](docs/deployment.md) — OpenSSL FFI findings, interoperability, limits, and workspace checks
-- [examples/hello](examples/hello) and [examples/capsule](examples/capsule) — runnable examples
+- [examples/hello](examples/hello), [examples/blog](examples/blog), and [examples/capsule](examples/capsule) — runnable examples
