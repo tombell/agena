@@ -1,0 +1,180 @@
+namespace agena;
+
+@derive(Copy)
+pub enum Failure {
+    Temporary, Unavailable, CgiError, ProxyError,
+    Permanent, NotFound, Gone, ProxyRefused, BadRequest,
+    CertificateRequired, Unauthorised, InvalidCertificate
+}
+
+pub fn Failure.code(reason: Failure) -> u8 {
+    match reason {
+        .Temporary => 40,
+        .Unavailable => 41,
+        .CgiError => 42,
+        .ProxyError => 43,
+        .Permanent => 50,
+        .NotFound => 51,
+        .Gone => 52,
+        .ProxyRefused => 53,
+        .BadRequest => 59,
+        .CertificateRequired => 60,
+        .Unauthorised => 61,
+        .InvalidCertificate => 62,
+    }
+}
+
+pub enum Response {
+    Input { prompt: str }
+    SensitiveInput { prompt: str }
+    Success { mime: str, body: Vec<u8> }
+    Redirect { location: str }
+    PermanentRedirect { location: str }
+    SlowDown { seconds: u64 }
+    Failure { reason: Failure, message: str }
+}
+
+pub fn gemtext(content: str) -> Response {
+    .Success { mime: "text/gemini", body: std.bytes.of_str(content) }
+}
+
+pub fn text(content: str) -> Response {
+    .Success { mime: "text/plain; charset=utf-8", body: std.bytes.of_str(content) }
+}
+
+pub fn certificate_required(message: str) -> Response {
+    .Failure { reason: .CertificateRequired, message: message.clone() }
+}
+
+pub fn unauthorised(message: str) -> Response {
+    .Failure { reason: .Unauthorised, message: message.clone() }
+}
+
+pub fn invalid_certificate(message: str) -> Response {
+    .Failure { reason: .InvalidCertificate, message: message.clone() }
+}
+
+pub fn Response.status(reply: Response) -> u8 {
+    match reply {
+        .Input { .. } => 10,
+        .SensitiveInput { .. } => 11,
+        .Success { .. } => 20,
+        .Redirect { .. } => 30,
+        .PermanentRedirect { .. } => 31,
+        .SlowDown { .. } => 44,
+        .Failure { reason, .. } => reason.code(),
+    }
+}
+
+@derive(Copy)
+pub enum ResponseError { InvalidMeta, InvalidMime, InvalidLocation }
+
+/// Cap META at 1024 UTF-8 bytes for compatibility with Gemini clients.
+pub fn Response.serialize(reply: Response) -> std.bytes.Bytes fails { ResponseError } {
+    let wire = std.bytes.Bytes.new()
+    wire.push_u64(reply.status().to_u64())
+    match reply {
+        .Success { mime, body } => {
+            metadata(mut wire, mime)?
+            if !valid_mime(mime) { fail .InvalidMime }
+            wire.push_bytes(body.view_of())
+        },
+        .Input { prompt } => metadata(mut wire, prompt)?,
+        .SensitiveInput { prompt } => metadata(mut wire, prompt)?,
+        .Redirect { location } => redirect_header(mut wire, location)?,
+        .PermanentRedirect { location } => redirect_header(mut wire, location)?,
+        .SlowDown { seconds } => metadata(mut wire, "$seconds")?,
+        .Failure { message, .. } => {
+            if message.is_empty() { wire.push_str("\r\n") }
+            else { metadata(mut wire, message)? }
+        },
+    }
+    wire
+}
+
+priv fn metadata(mut wire: std.bytes.Bytes, value: str) fails { ResponseError } {
+    if value.is_empty() || value.len() > 1024 { fail .InvalidMeta }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 32 || b == 127 || (b == 194 && value.byte(i + 1) < 160) { fail .InvalidMeta }
+    }
+    wire.push_str(" ")
+    wire.push_str(value)
+    wire.push_str("\r\n")
+}
+
+priv fn redirect_header(mut wire: std.bytes.Bytes, location: str) fails { ResponseError } {
+    metadata(mut wire, location)?
+    if !valid_reference(location) { fail .InvalidLocation }
+}
+
+priv fn valid_reference(location: str) -> bool {
+    if location.is_empty() || !uri_chars(location) { return false }
+    // URL resolution alone tolerates invalid relative references such as "1:x".
+    let fragment = location.find("#") ?? location.len()
+    if fragment < location.len() && location[fragment + 1..location.len()].contains("#") {
+        return false
+    }
+    let first = location.find(":") ?? location.len()
+    if first < location.len() {
+        let prefix = location[0..first].clone()
+        if !prefix.contains("/") && !prefix.contains("?") && !prefix.contains("#") {
+            if !valid_scheme(prefix) { return false }
+            if std.text.ascii_lower_str(prefix) == "gemini" {
+                let _ = parse_uri(location[0..fragment]) catch {
+                    RequestError.WrongScheme | RequestError.InvalidUri | RequestError.TooLong |
+                    RequestError.Framing => { return false }
+                }
+            }
+        }
+    }
+    let _ = std.url.resolve("gemini://localhost/", location) catch {
+        std.Malformed { .. } => { return false }
+    }
+    true
+}
+
+/// RFC 2045 token, excluding the MIME separators.
+priv fn token_end(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() {
+        let b = s.byte(i)
+        if b <= 32 || b >= 127 || "()<>@,;:\\\"/[]?=".contains(s[i..i + 1]) { break }
+        i += 1
+    }
+    i
+}
+
+priv fn spaces(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && s.byte(i) == 32 { i += 1 }
+    i
+}
+
+priv fn valid_mime(s: str) -> bool {
+    let slash = token_end(s, 0)
+    if slash == 0 || slash == s.len() || s.byte(slash) != 47 { return false }
+    let i = token_end(s, slash + 1)
+    if i == slash + 1 { return false }
+    while i < s.len() {
+        if s.byte(i) != 59 { return false }
+        let name = spaces(s, i + 1)
+        let equals = token_end(s, name)
+        if name == equals || equals == s.len() || s.byte(equals) != 61 { return false }
+        let value = equals + 1
+        if value == s.len() { return false }
+        if s.byte(value) == 34 {
+            i = value + 1
+            while i < s.len() && s.byte(i) != 34 {
+                if s.byte(i) == 92 { i += 1 }
+                i += 1
+            }
+            if i >= s.len() { return false }
+            i += 1
+        } else {
+            i = token_end(s, value)
+            if i == value { return false }
+        }
+    }
+    true
+}

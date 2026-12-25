@@ -1,0 +1,10 @@
+namespace hello;
+
+test "greet a named visitor without opening a socket" {
+    let app = routes()?
+    let reply = app.request("/hello/Ada") { fallback, req => greet(fallback, req) }
+    let result = agena.testing.capture(reply)?
+    assert result.status == 20
+    assert result.meta == "text/gemini"
+    assert result.text()? == "# Hello, Ada!\n"
+}

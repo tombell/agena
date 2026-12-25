@@ -1,0 +1,5 @@
+Package {
+    name: "agena.testing"
+    version: "0.1.0"
+    deps: [Dep { name: "agena", caps: [.Fs, .Net], allow_ffi: true }]
+}

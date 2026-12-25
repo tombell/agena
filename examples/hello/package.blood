@@ -1,0 +1,6 @@
+Package {
+    name: "hello"
+    entry: "hello.main"
+    deps: [Dep { name: "agena", caps: [.Fs, .Net], allow_ffi: true }]
+    test_deps: [Dep { name: "agena.testing", caps: [.Fs, .Net], allow_ffi: true }]
+}

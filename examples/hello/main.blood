@@ -1,0 +1,27 @@
+namespace hello;
+
+priv fn routes() -> agena.App<str> fails { agena.RequestError, agena.RouteError } {
+    let app: agena.App<str> = agena.App.new("localhost", 1965)?
+    app.route("/", "Gemini")?
+    app.route("/hello/:name", "friend")?
+    app
+}
+
+priv fn greet(fallback: str, req: agena.Request) -> agena.Response {
+    let name = req.param("name") ?? fallback.clone()
+    let doc = agena.Document.new()
+    doc.heading("Hello, $name!")
+    agena.document(doc)
+}
+
+pub fn main() -> u8 fails { agena.RequestError, agena.RouteError, agena.ResponseError, std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let path = if args.is_empty() { "/" } else { args[0].clone() }
+        let app = routes()?
+        let reply = app.request(path) { fallback, req => greet(fallback, req) }
+        let wire = reply.serialize()?
+        std.sys.Stdio.write_out(wire.view_of())?
+    }
+    0
+}

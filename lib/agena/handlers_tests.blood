@@ -1,0 +1,23 @@
+namespace agena;
+
+test "app dispatch supports captured state and filesystem failures" {
+    provide { std.sys.MemFs() } {
+        let app: App<str> = App.new("docs.test", 1966)?
+        app.route("/about", "about.gmi")?
+        let title = "About"
+        let missing = app.request("/about") { file, _ =>
+            page_response(title, file) ?? handler_failed()
+        }
+        assert missing.status() == 40
+        std.sys.Fs.write("about.gmi", [35, 32, 65])?
+        let found = app.request("/about") { file, _ =>
+            page_response(title, file) ?? handler_failed()
+        }
+        assert rendered(found)? == "20 text/gemini\r\nAbout\n# A"
+    }
+}
+
+priv fn page_response(title: str, file: str) -> Response needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let body = std.sys.Fs.read_text(file)?
+    gemtext("$title\n$body")
+}

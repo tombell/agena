@@ -1,0 +1,28 @@
+namespace agena;
+
+test "configuration preserves defaults and permits immediate shutdown" {
+    let config = ServerConfig.from_json(r#"{"bind": "::1", "max_connections": 8, "grace_ms": 0}"#)?
+    assert config.bind == .V6(std.sys.Ipv6Addr.LOCALHOST)
+    assert config.max_connections == 8 && config.grace_ms == 0
+    let defaults = ServerConfig {}
+    assert defaults.bind == .V4(std.sys.Ipv4Addr.LOCALHOST)
+    assert config.read_ms == defaults.read_ms && config.write_ms == defaults.write_ms
+}
+
+test "configuration rejects ambiguous or unusable limits" {
+    for source in [
+        "[]", "{} trailing", r#"{"read_ms": 1, "read_ms": 2}"#, r#"{"read_ms": "1"}"#,
+        r#"{"bind": "localhost"}"#, r#"{"bind": 123}"#, r#"{"bind": ""}"#,
+        r#"{"max_connections": 0}"#, r#"{"write_ms": -1}"#, r#"{"handshake_ms": 0.5}"#,
+        r#"{"grace_ms": 4294967296}"#, r#"{"read_timeout": 1000}"#
+    ] {
+        let invalid = try {
+            let _ = ServerConfig.from_json(source)?
+            false
+        } catch {
+            ConfigError.InvalidOption | ConfigError.InvalidLimits | ConfigError.InvalidJson |
+            ConfigError.DuplicateSetting => true,
+        }
+        assert invalid
+    }
+}

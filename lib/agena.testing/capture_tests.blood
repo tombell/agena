@@ -1,0 +1,9 @@
+namespace agena.testing;
+
+test "capture keeps binary data and empty failure metadata distinct" {
+    let image = capture(.Success { mime: "image/png", body: [0, 13, 10, 255] })?
+    assert image.meta == "image/png"
+    assert image.body == [0, 13, 10, 255]
+    let missing = capture(.Failure { reason: .NotFound, message: "" })?
+    assert missing.status == 51 && missing.meta.is_empty() && missing.body.is_empty()
+}

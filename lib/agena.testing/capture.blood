@@ -1,0 +1,22 @@
+namespace agena.testing;
+
+/// A validated wire response with the header separated from the binary body.
+pub struct Capture {
+    pub status: u8
+    pub meta: str
+    pub body: Vec<u8>
+}
+
+pub fn capture(reply: agena.Response) -> Capture fails { agena.ResponseError, std.Malformed } {
+    let wire = reply.serialize()?
+    // The serializer always terminates a two-digit status and optional META with CRLF.
+    let end = std.bytes.find_byte(wire.view_of(), 0, wire.len(), 13)
+    let meta = if end == 2 { "" } else { wire.to_str_range(3, end)? }
+    let body = wire.into_vec()
+    body.consume(end + 2)
+    Capture { status: reply.status(), meta, body }
+}
+
+pub fn Capture.text(result: Capture) -> str fails { std.Malformed } {
+    std.bytes.to_str(result.body.view_of())?
+}

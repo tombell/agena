@@ -1,0 +1,54 @@
+namespace agena;
+
+priv fn rendered(reply: Response) -> str fails { ResponseError, std.Malformed } {
+    reply.serialize()?.into_str()?
+}
+
+test "protocol emits exact headers and preserves arbitrary binary payloads" {
+    assert rendered(gemtext("# Hello\n"))? == "20 text/gemini\r\n# Hello\n"
+    assert rendered(text("hi"))? == "20 text/plain; charset=utf-8\r\nhi"
+    let reply: Response = .Success { mime: "image/png", body: [0, 255, 10] }
+    let wire = reply.serialize()?
+    assert wire.to_str_range(0, 14)? == "20 image/png\r\n"
+    assert wire.len() == 17
+    assert wire.view_of()[14] == 0 && wire.view_of()[15] == 255 && wire.view_of()[16] == 10
+}
+
+test "protocol serializes bodyless status families and optional messages" {
+    assert rendered(.Input { prompt: "Name?" })? == "10 Name?\r\n"
+    assert rendered(.SensitiveInput { prompt: "PIN" })? == "11 PIN\r\n"
+    assert rendered(.Redirect { location: "../new" })? == "30 ../new\r\n"
+    assert rendered(.PermanentRedirect { location: "gemini://example.org/" })? == "31 gemini://example.org/\r\n"
+    assert rendered(.SlowDown { seconds: 12 })? == "44 12\r\n"
+    assert rendered(.Failure { reason: .Unavailable, message: "" })? == "41\r\n"
+    assert rendered(.Failure { reason: .Gone, message: "Removed" })? == "52 Removed\r\n"
+    assert rendered(.Failure { reason: .CertificateRequired, message: "Sign in" })? == "60 Sign in\r\n"
+}
+
+priv fn rejected(reply: Response) -> bool {
+    try {
+        let _ = reply.serialize()?
+        false
+    } catch {
+        ResponseError.InvalidMeta | ResponseError.InvalidLocation | ResponseError.InvalidMime => true,
+    }
+}
+
+test "protocol rejects unsafe metadata and checks byte lengths before sending" {
+    let limit = std.text.repeat("é", 512)
+    assert rendered(.Input { prompt: limit.clone() })? == "10 $limit\r\n"
+    assert rejected(.Input { prompt: "${limit}x" })
+    assert rejected(.SensitiveInput { prompt: "" })
+    assert rejected(.Failure { reason: .Temporary, message: "Oops\r\n20 text/gemini" })
+    assert rejected(.Redirect { location: "" })
+    assert rejected(.Redirect { location: "bad path" })
+    assert rejected(.PermanentRedirect { location: "/bad%2" })
+    for target in ["gemini:///missing", "gemini://user@host/", "1:invalid", "/a#b#c"] {
+        assert rejected(.Redirect { location: target.clone() })
+    }
+    for mime in ["text", "/plain", "text/", "text/a b", "text/plain; charset=", "text/plain; x=\"oops"] {
+        assert rejected(.Success { mime: mime.clone(), body: [] })
+    }
+    let mime = "text/gemini; lang=\"en; fr\"; charset=utf-8"
+    assert rendered(.Success { mime: mime.clone(), body: [] })? == "20 $mime\r\n"
+}

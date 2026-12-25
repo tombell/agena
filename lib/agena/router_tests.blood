@@ -1,0 +1,64 @@
+namespace agena;
+
+priv fn route_result(app: App<str>, target: str) -> str fails { ResponseError, std.Malformed } {
+    let reply = app.request(target) { label, req =>
+        let name = req.param("name") ?? "-"
+        let path = req.param("path") ?? "-"
+        gemtext("$label $name $path")
+    }
+    rendered(reply)?
+}
+
+test "router prefers the first more specific segment and falls back after a partial match" {
+    let app: App<str> = App.new("Example.org", 1965)?
+    app.route("/files/*path", "tree")?
+    app.route("/:name/edit", "edit")?
+    app.route("/files/:name", "file")?
+    app.route("/files/new", "new")?
+    app.route("/files/:name/raw", "raw")?
+    assert route_result(app, "/files/new?view")? == "20 text/gemini\r\nnew - -"
+    assert route_result(app, "/files/edit")? == "20 text/gemini\r\nfile edit -"
+    assert route_result(app, "/a/edit")? == "20 text/gemini\r\nedit a -"
+    assert route_result(app, "/files/a/raw")? == "20 text/gemini\r\nraw a -"
+    assert route_result(app, "/files/a//b/?ignored")? == "20 text/gemini\r\ntree - a//b/"
+    assert route_result(app, "/files/")? == "20 text/gemini\r\ntree - "
+    assert route_result(app, "/files")? == "51 Not found\r\n"
+}
+
+test "router isolates captures from input and preserves encoded slashes" {
+    let app: App<str> = App.new("example.org", 1966)?
+    app.route("/users/:name/*path", "user")?
+    app.route("/users/:name/", "profile")?
+    assert route_result(app, "/users/a%2Fb/doc%3Fq?v")? == "20 text/gemini\r\nuser a%2Fb doc%3Fq"
+    assert route_result(app, "/users/me/")? == "20 text/gemini\r\nprofile me -"
+    assert route_result(app, "/users//")? == "51 Not found\r\n"
+    assert route_result(app, "/users/me")? == "51 Not found\r\n"
+    assert route_result(app, "gemini://other/")? == "59 Bad request\r\n"
+}
+
+test "router rejects ambiguous or malformed registrations without changing existing routes" {
+    let app: App<str> = App.new("localhost", 1965)?
+    app.route("/posts/:name", "post")?
+    app.route("/posts/*path", "all")?
+    app.route("/posts/new", "new")?
+    for pattern in ["/posts/new", "/posts/:slug", "/posts/*rest"] {
+        let conflict = try {
+            app.route(pattern, "replacement")?
+            false
+        } catch { RouteError.Conflict => true, _ => ? }
+        assert conflict
+    }
+    for pattern in ["", "a", "/:", "/*", "/:1", "/:a-b", "/x?q", "/x#f", "/*path/end", "/%zz"] {
+        let invalid = try {
+            app.route(pattern, "invalid")?
+            false
+        } catch { RouteError.InvalidPattern => true, _ => ? }
+        assert invalid
+    }
+    let duplicate = try {
+        app.route("/:id/*id", "duplicate")?
+        false
+    } catch { RouteError.DuplicateParameter => true, _ => ? }
+    assert duplicate
+    assert route_result(app, "/posts/42")? == "20 text/gemini\r\npost 42 -"
+}

@@ -1,0 +1,182 @@
+namespace agena;
+
+/// Each phase owns the socket until it hands it to the next TLS operation.
+priv enum Phase {
+    Handshake { hs: tls.io.Handshake }
+    Reading { stream: tls.io.Stream, line: std.bytes.Bytes }
+    Writing { stream: tls.io.Stream, transfer: Transfer }
+    Closing { closing: tls.io.Closing }
+}
+
+priv struct Client {
+    phase: Phase
+    deadline: u64
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } {
+    std.sys.Clock.now() / 1000000
+}
+
+priv fn phase_fd(phase: Phase) -> i32 {
+    match phase {
+        .Handshake { hs } => hs.borrow_fd().raw_fd(),
+        .Reading { stream, .. } => stream.borrow_fd().raw_fd(),
+        .Writing { stream, .. } => stream.borrow_fd().raw_fd(),
+        .Closing { closing } => closing.borrow().raw_fd(),
+    }
+}
+
+priv fn phase_interest(phase: Phase) -> std.sys.Interest {
+    let writing = match phase {
+        .Handshake { hs } => hs.wants_write(),
+        .Reading { stream, .. } => stream.wants_write(),
+        .Writing { .. } | .Closing { .. } => true,
+    }
+    if writing { std.sys.Interest.of(.Writable) } else { std.sys.Interest.of(.Readable) }
+}
+
+priv fn close_client(move client: Client) needs { std.os.Libc, std.sys.Net } {
+    match move client.phase {
+        .Handshake { hs } => hs.close(),
+        .Reading { stream, .. } => stream.close(),
+        .Writing { stream, transfer } => {
+            close_transfer(move transfer)
+            stream.close()
+        },
+        .Closing { closing } => closing.close(),
+    }
+}
+
+priv fn pending_close(move result: tls.io.Shutdown, deadline: u64) -> Option<Client> {
+    match move result {
+        .Done | .Failed { .. } => .None,
+        .Pending { closing } => .Some(Client { phase: .Closing { closing }, deadline }),
+    }
+}
+
+priv struct Transfer {
+    wire: std.bytes.Bytes
+    offset: u64 = 0
+    file: Option<FileBody> = .None
+}
+
+priv fn close_body(move body: FileBody) needs { std.os.Libc } {
+    std.os.close_quiet(move body.fd)
+}
+
+priv fn close_transfer(move transfer: Transfer) needs { std.os.Libc } {
+    let Transfer { file, .. } = move transfer
+    let .Some(body) = move file else { return }
+    close_body(move body)
+}
+
+priv fn prepare(move delivery: Delivery) -> Transfer needs { std.os.Libc } {
+    let fallback = std.bytes.Bytes.new()
+    fallback.push_str("40 Handler failed\r\n")
+    match move delivery {
+        .Reply(reply) => Transfer { wire: reply.serialize() ?? fallback },
+        .File { mime, body } => {
+            let header: Response = .Success { mime, body: [] }
+            let wire = header.serialize() catch {
+                ResponseError.InvalidMeta | ResponseError.InvalidLocation | ResponseError.InvalidMime => {
+                    std.os.close_quiet(move body.fd)
+                    return Transfer { wire: fallback }
+                }
+            }
+            Transfer { wire, file: .Some(body) }
+        },
+    }
+}
+
+/// Retain a partially accepted chunk. Read again only after TLS accepts it.
+priv fn write_reply(move stream: tls.io.Stream, move transfer: Transfer, deadline: u64)
+    -> Option<Client> needs { std.os.Libc, std.sys.Net }
+{
+    if transfer.offset == transfer.wire.len() {
+        let .Some(file) = move transfer.file else {
+            return pending_close(stream.shutdown_write(), deadline)
+        }
+        if file.remaining == 0 {
+            std.os.close_quiet(move file.fd)
+            return pending_close(stream.shutdown_write(), deadline)
+        }
+        if !read_chunk(mut file, mut transfer.wire) {
+            std.os.close_quiet(move file.fd)
+            stream.close()
+            return .None
+        }
+        transfer.file = .Some(file)
+        transfer.offset = 0
+    }
+    let end = std.num.min(transfer.offset + CHUNK_SIZE, transfer.wire.len())
+    let (next, flow) = stream.write(transfer.wire.view_range(transfer.offset, end))
+    match flow {
+        .Moved { n } => transfer.offset += n,
+        .Blocked => (),
+        .Ended | .Failed { .. } => {
+            close_transfer(move transfer)
+            next.close()
+            return .None
+        },
+    }
+    if transfer.offset == transfer.wire.len() && transfer.file is .None {
+        close_transfer(move transfer)
+        return pending_close(next.shutdown_write(), deadline)
+    }
+    .Some(Client { phase: .Writing { stream: next, transfer }, deadline })
+}
+
+priv fn read_request(move initial: tls.io.Stream, move line: std.bytes.Bytes, deadline: u64,
+    config: ServerConfig, mounts: Vec<Mount>, respond: [u8] -> Outcome) -> Option<Client>
+    needs { std.os.Libc, std.sys.Net, std.sys.Clock }
+{
+    // Drain buffered records too. They may arrive with the final handshake flight.
+    loop (stream = move initial) {
+        if now_ms() >= deadline {
+            stream.close()
+            return .None
+        }
+        let (next, flow) = stream.read(mut line)
+        match flow {
+            .Blocked => return .Some(Client { phase: .Reading { stream: next, line }, deadline }),
+            .Ended | .Failed { .. } => {
+                next.close()
+                return .None
+            },
+            .Moved { n } => {
+                if line.len() >= URI_LIMIT + 2 ||
+                    std.bytes.find_byte(line.view_of(), line.len() - n, line.len(), 10) < line.len() {
+                    let outcome = respond(line.view_of())
+                    let transfer = prepare(deliver(move outcome, mounts))
+                    return write_reply(move next, move transfer, now_ms() + config.write_ms.to_u64())
+                }
+                continue(move next)
+            },
+        }
+    }
+}
+
+priv fn advance(move client: Client, config: ServerConfig, mounts: Vec<Mount>, respond: [u8] -> Outcome)
+    -> Option<Client> needs { std.os.Libc, std.sys.Net, std.sys.Clock }
+{
+    let deadline = client.deadline
+    if now_ms() >= deadline {
+        close_client(move client)
+        return .None
+    }
+    match move client.phase {
+        .Handshake { hs } => {
+            let result = hs.drive(now_ms()) catch {
+                tls.io.HandshakeError.Timeout | tls.io.HandshakeError.Io | tls.io.HandshakeError.Protocol => { return .None }
+            }
+            match move result {
+                .Waiting { hs: waiting } => .Some(Client { phase: .Handshake { hs: waiting }, deadline }),
+                .Open { stream } => read_request(move stream, std.bytes.Bytes.new(),
+                    now_ms() + config.read_ms.to_u64(), config, mounts, { line => respond(line) }),
+            }
+        },
+        .Reading { stream, line } => read_request(move stream, move line, deadline, config, mounts, { bytes => respond(bytes) }),
+        .Writing { stream, transfer } => write_reply(move stream, move transfer, deadline),
+        .Closing { closing } => pending_close(closing.finish(), deadline),
+    }
+}

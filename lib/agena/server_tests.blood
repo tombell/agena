@@ -1,0 +1,44 @@
+namespace agena;
+
+/// A socket owned by TLS, never connected. The test clock expires it without I/O.
+priv fn idle_client(deadline: u64) -> Client needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.socket(.V4, .Stream)?
+    let cfg = tls.ClientConfig {
+        server_name: .Dns { name: "localhost" },
+        roots: tls.TrustStore.new(),
+    }
+    let hs = tls.io.Handshake.client_manual(cfg, move fd, [0; 32], std.time.Timestamp { ns: 0 })
+    Client { phase: .Handshake { hs }, deadline }
+}
+
+test "server expires only due clients without readiness and caps waits during shutdown" {
+    provide { std.os.Libc, std.sys.Net.Live, std.sys.Poll.Test, std.sys.Clock.Test } {
+        let poll = std.sys.Poll.open()?
+        defer close_poll(mut poll)
+        let clients = Vec.new_linear<Client>()
+        defer close_clients(move clients)
+        let events: Vec<std.sys.PollEvent> = []
+        park(idle_client(25)?, mut poll, mut clients)?
+        park(idle_client(70)?, mut poll, mut clients)?
+        park(idle_client(25)?, mut poll, mut clients)?
+        wait_ready(mut poll, mut events, clients, .None)?
+        assert std.sys.test_poll_last_timeout(poll) == .Some(25000000)
+        std.sys.Clock.Test.advance(std.time.millis(25))
+        service_ready(mut poll, mut clients, events, ServerConfig {}, [], { _ => .Reply(handler_failed()) })?
+        assert clients.len() == 1 && std.sys.test_poll_count(poll) == 1
+        wait_ready(mut poll, mut events, clients, .Some(30))?
+        assert std.sys.test_poll_last_timeout(poll) == .Some(5000000)
+        std.sys.Clock.Test.advance(std.time.millis(50))
+        wait_ready(mut poll, mut events, clients, .None)?
+        assert std.sys.test_poll_last_timeout(poll) == .Some(0)
+        service_ready(mut poll, mut clients, events, ServerConfig {}, [], { _ => .Reply(handler_failed()) })?
+        assert clients.is_empty() && std.sys.test_poll_count(poll) == 0
+    }
+}
+
+test "server SNI names omit IP literals and keep DNS hosts" {
+    assert server_names("localhost") == ["localhost"]
+    assert server_names("capsule.example.org") == ["capsule.example.org"]
+    assert server_names("127.0.0.1").is_empty()
+    assert server_names("[::1]").is_empty()
+}

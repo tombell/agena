@@ -1,0 +1,112 @@
+namespace agena;
+
+priv fn fetch(site: StaticSite<str>, target: str) -> Response needs { std.os.Libc } {
+    site.request(target) { label, _ => gemtext(label) }
+}
+
+test "static files respect dynamic routes, segment boundaries and the most specific mount" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.path()
+        std.sys.Fs.make_dir_all(tmp.join("docs")?)?
+        std.sys.write_text(tmp.join("docs/index.gmi")?, "Shadowed")?
+        std.sys.write_text(tmp.join("docs/topic.gmi")?, "Topic")?
+        std.sys.write_text(tmp.join("home.GEMINI")?, "Index")?
+        let app: App<str> = App.new("localhost", 1965)?
+        app.route("/files/docs/topic.gmi", "Dynamic")?
+        let site = app.static_files("/files/", root)?
+        site.mount("/files/docs", root, StaticOptions { index: "home.GEMINI" })?
+        assert rendered(fetch(site, "/files/docs/topic.gmi"))? == "20 text/gemini\r\nDynamic"
+        assert rendered(fetch(site, "/files/docs/"))? == "20 text/gemini\r\nIndex"
+        assert rendered(fetch(site, "/files/docs?q"))? == "30 /files/docs/?q\r\n"
+        assert fetch(site, "/files/docs/index.gmi").status() == 51
+        assert fetch(site, "/files2/home.GEMINI").status() == 51
+        assert fetch(site, "/files/").status() == 51
+    }
+}
+
+test "static files decode once, preserve binary bytes and reject traversal and symlinks" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let root = tmp.join("public")?
+        std.sys.Fs.make_dir_all(tmp.join("public/nested")?)?
+        std.sys.write_text(tmp.join("secret")?, "private")?
+        std.sys.Fs.symlink("../secret", tmp.join("public/link")?)?
+        std.sys.Fs.symlink("..", tmp.join("public/out")?)?
+        std.sys.Fs.symlink("../../secret", tmp.join("public/nested/index.gmi")?)?
+        std.sys.Fs.write(tmp.join("public/a + b.PNG")?, [0, 255, 42])?
+        std.sys.write_text(tmp.join("public/%2e%2e")?, "literal")?
+        let app: App<str> = App.new("localhost", 1965)?
+        let site = app.static_files("/", root)?
+        for target in ["/../secret", "/%2E%2e/secret", "/nested/%2e%2e/%2e%2e/secret", "/..%2Fsecret",
+            "/a%5Cb", "/%00", "/%FF", "/link", "/out/secret", "/nested/", "/nested//index.gmi"] {
+            assert fetch(site, target).status() == 51
+        }
+        let reply = fetch(site, "/a%20+%20b.PNG?ignored")
+        let .Success { mime, body } = reply else { assert false; return }
+        assert mime == "image/png"
+        assert body == [0, 255, 42]
+        assert rendered(fetch(site, "/%252e%252e"))? == "20 application/octet-stream\r\nliteral"
+    }
+}
+
+test "static directory listings require opt in, encode names and defer to an index" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        std.sys.Fs.make_dir_all(tmp.join("sub")?)?
+        std.sys.write_text(tmp.join("a #?.txt")?, "Text")?
+        std.sys.Fs.symlink("sub", tmp.join("shortcut")?)?
+        let app: App<str> = App.new("localhost", 1965)?
+        let site = StaticSite.new(move app)
+        site.mount("/", tmp.path(), StaticOptions { listing: true })?
+        assert rendered(fetch(site, "/"))? == "20 text/gemini\r\n# Directory\n\n=> ./a%20%23%3F.txt a #?.txt\n=> ./sub/ sub/\n"
+        assert rendered(fetch(site, "/sub"))? == "30 /sub/\r\n"
+        assert rendered(fetch(site, "/a%20%23%3F.txt"))? == "20 text/plain\r\nText"
+        let content = std.text.repeat("hello", 8000)
+        std.sys.write_text(tmp.join("index.gmi")?, content)?
+        assert rendered(fetch(site, "/"))? == "20 text/gemini\r\n$content"
+    }
+}
+
+test "static transfers keep the opened file across path replacement and stop at its original size" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close()?
+        let path = tmp.join("article.gmi")?
+        let first = std.text.repeat("a", 16384)
+        std.sys.write_text(path, "${first}end")?
+        let app: App<str> = App.new("localhost", 1965)?
+        let site = app.static_files("/", tmp.path())?
+        let req = parse_uri("gemini://localhost/article.gmi")?
+        let .File { body, .. } = static_reply(site.mounts, req) else { assert false; return }
+        defer close_body(move body)
+        let buffer = std.bytes.Bytes.new()
+        assert read_chunk(mut body, mut buffer)
+        assert buffer.to_str()? == first
+        std.sys.Fs.rename(path, tmp.join("old.gmi")?)?
+        std.sys.write_text(path, "replacement")?
+        assert read_chunk(mut body, mut buffer)
+        assert buffer.to_str()? == "end"
+        assert body.remaining == 0
+    }
+}
+
+test "static mounts reject unsafe index names and duplicate prefixes" {
+    let app: App<str> = App.new("localhost", 1965)?
+    let site = app.static_files("/files", "public")?
+    let duplicate = try {
+        site.mount("/files/", "other", StaticOptions {})?
+        false
+    } catch { MountError.Duplicate => true, _ => ? }
+    assert duplicate
+    for name in ["", "..", "../outside", "a/b", "a\\b", "x\0y"] {
+        let invalid = try {
+            site.mount("/docs", "public", StaticOptions { index: name.clone() })?
+            false
+        } catch { MountError.InvalidIndex => true, _ => ? }
+        assert invalid
+    }
+}

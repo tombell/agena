@@ -1,0 +1,100 @@
+namespace agena;
+
+test "protocol preserves encoded segments and decodes prompt input once" {
+    let req = parse_request("GEMINI://Example.ORG:1966/a%2Fb/../?a+b%20%26%3D%2520%E2%98%83?\r\n")?
+    assert req.host == "example.org"
+    assert req.port == 1966
+    assert req.path == "/a%2Fb/../"
+    assert req.query == .Some("a+b%20%26%3D%2520%E2%98%83?")
+    assert req.input()? == .Some("a+b &=%20☃?")
+    let bad = parse_uri("gemini://example.org/?%ff")?
+    let invalid = try { let _ = bad.input()?; false } catch { std.Malformed { .. } => true }
+    assert invalid
+}
+
+test "protocol distinguishes absent and empty input and accepts IPv6" {
+    let root = parse_uri("gemini://localhost")?
+    assert root.path == "/"
+    assert root.port == 1965
+    assert root.input()? is .None
+    let ipv6 = parse_uri("gemini://[::1]:1965?")?
+    assert ipv6.host == "[::1]"
+    assert ipv6.path == "/"
+    assert ipv6.input()? == .Some("")
+}
+
+priv fn probe_status(app: App<str>, line: [u8]) -> u8 {
+    let reply = app.handle(line) { page, _ => gemtext(page) }
+    reply.status()
+}
+
+test "protocol enforces the URI limit excluding CRLF" {
+    let prefix = "gemini://localhost/"
+    let path = std.text.repeat("x", 1024 - prefix.len())
+    let exact = "$prefix$path\r\n"
+    assert parse_request(exact)?.path == "/$path"
+    let app: App<str> = App.new("localhost", 1965)?
+    app.route("/", "Home")?
+    assert probe_status(app, "${prefix}${path}x\r\n") == 59
+}
+
+test "protocol accepts only a single well formed request for this capsule" {
+    let app: App<str> = App.new("localhost", 1965)?
+    app.route("/", "Home")?
+    assert probe_status(app, "gemini://LOCALHOST:1965?ok\r\n") == 20
+    assert probe_status(app, "gemini://localhost/missing\r\n") == 51
+    for line in ["gemini://elsewhere/", "gemini://localhost:1966/", "https://localhost/"] {
+        assert probe_status(app, "$line\r\n") == 53
+    }
+    for line in [
+        "", "gemini://localhost", "gemini://localhost\n", "gemini://localhost\r\nx\r\n",
+        "gemini:///\r\n", "gemini://@localhost\r\n", "gemini://user@localhost/\r\n",
+        "gemini://localhost/#\r\n", "gemini://localhost:65536/\r\n", "gemini://localhost:-1/\r\n",
+        "gemini://[bad]/\r\n", "gemini://localhost/%a\r\n", "gemini://localhost/?%GG\r\n",
+        "gemini://localhost/a b\r\n", "gemini://localhost/☃\r\n", "gemini://localhost/\t\r\n"
+    ] {
+        assert probe_status(app, line) == 59
+    }
+    let invalid: Vec<u8> = [255, 13, 10]
+    assert probe_status(app, invalid.view_of()) == 59
+}
+
+test "client identity flows through in-memory requests for status 60 to 62" {
+    let app: App<str> = App.new("localhost", 1965)?
+    app.route("/account", "Account")?
+    let allowed = "a1b2c3d4"
+    let anon = app.request("/account") { _, req =>
+        assert !req.has_identity()
+        certificate_required("Client certificate required")
+    }
+    assert anon.status() == 60
+
+    let expired = Identity { fingerprint: allowed.clone(), subject: .Some("CN=Ada"), valid: false }
+    let invalid = app.request_as("/account", move expired) { _, req =>
+        let .Some(id) = req.identity else { return certificate_required("Missing") }
+        assert req.has_identity()
+        if !id.valid { return invalid_certificate("Certificate expired") }
+        text(id.fingerprint)
+    }
+    assert invalid.status() == 62
+
+    let stranger = Identity { fingerprint: "deadbeef", subject: .None, valid: true }
+    let denied = app.request_as("/account", move stranger) { _, req =>
+        let .Some(id) = req.identity else { return certificate_required("Missing") }
+        if !id.valid { return invalid_certificate("Invalid") }
+        if id.fingerprint != allowed { return unauthorised("Unknown certificate") }
+        text(id.fingerprint)
+    }
+    assert denied.status() == 61
+
+    let member = Identity { fingerprint: allowed.clone(), subject: .Some("CN=Ada"), valid: true }
+    let ok = app.request_as("/account", move member) { _, req =>
+        let .Some(id) = req.identity else { return certificate_required("Missing") }
+        assert id.subject == .Some("CN=Ada")
+        if !id.valid { return invalid_certificate("Invalid") }
+        if id.fingerprint != allowed { return unauthorised("Unknown certificate") }
+        text(id.fingerprint)
+    }
+    assert ok.status() == 20
+    assert ok.serialize()?.into_str()? == "20 text/plain; charset=utf-8\r\na1b2c3d4"
+}

@@ -1,0 +1,77 @@
+namespace capsule;
+
+priv struct Post {
+    slug: str
+    title: str
+    intro: str
+    example: str
+}
+
+priv fn posts() -> Vec<Post> {
+    [
+        Post {
+            slug: "links",
+            title: "Linking to another page",
+            intro: "Start a line with => and a destination. A label is optional.",
+            example: "=> /posts All posts",
+        },
+        Post {
+            slug: "headings",
+            title: "Choosing a heading level",
+            intro: "Use one # for the title, two for sections and three for subsections.",
+            example: "# Travel diary\n## Kyoto\n### Day one",
+        },
+    ]
+}
+
+priv fn post_index(req: agena.Request) -> agena.Response fails { agena.DocumentError } {
+    let input = req.input() catch {
+        std.Malformed { .. } => { return .Failure { reason: .BadRequest, message: "Invalid UTF-8 input" } }
+    }
+    let query = input ?? ""
+    let filter = std.text.lower(query)
+    let doc = agena.Document.new()
+    doc.heading("Agena field notes")
+    doc.blank()
+    if query.is_empty() {
+        doc.subheading("Recent posts")
+    } else {
+        doc.subheading("Matching titles")
+        doc.quote(query)
+    }
+    let found = false
+    for post in posts() {
+        if filter.is_empty() || std.text.lower(post.title).contains(filter) {
+            doc.link("/posts/${post.slug}", post.title)?
+            found = true
+        }
+    }
+    if !found { doc.text("No matching posts.") }
+    doc.blank()
+    doc.link("/posts/search", "Search titles")?
+    if !query.is_empty() { doc.link("/posts", "All posts")? }
+    doc.link("/", "Home")?
+    agena.document(doc)
+}
+
+priv fn post_page(req: agena.Request) -> agena.Response fails { agena.DocumentError } {
+    let slug = req.param("slug") ?? ""
+    for post in posts() {
+        if post.slug == slug {
+            let doc = agena.Document.new()
+            doc.heading(post.title)
+            doc.blank()
+            doc.text(post.intro)
+            doc.blank()
+            doc.subheading("Example")
+            doc.preformatted(post.example, "Gemtext source")?
+            doc.minor_heading("Try it")
+            doc.item("Copy the example into a .gmi file.")
+            doc.item("Open it in a Gemini client.")
+            doc.blank()
+            doc.raw("=> /posts All posts")
+            return agena.document(doc)
+        }
+    }
+    .Failure { reason: .NotFound, message: "Post not found" }
+}

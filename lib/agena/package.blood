@@ -1,0 +1,9 @@
+Package {
+    name: "agena"
+    version: "0.1.0"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

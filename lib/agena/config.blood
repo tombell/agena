@@ -1,0 +1,61 @@
+namespace agena;
+
+@derive(Copy)
+pub struct ServerConfig {
+    pub bind: std.sys.IpAddr = .V4(std.sys.Ipv4Addr.LOCALHOST)
+    pub max_connections: u32 = 64
+    pub handshake_ms: u32 = 5000
+    pub read_ms: u32 = 5000
+    pub write_ms: u32 = 5000
+    pub grace_ms: u32 = 5000
+}
+
+@derive(Copy)
+pub enum ConfigError { InvalidOption, InvalidLimits, InvalidJson, DuplicateSetting }
+
+pub fn ServerConfig.validate(config: ServerConfig) fails { ConfigError } {
+    if config.max_connections == 0 || config.handshake_ms == 0 ||
+        config.read_ms == 0 || config.write_ms == 0 {
+        fail .InvalidLimits
+    }
+}
+
+/// Apply one numeric setting using the same names as the JSON configuration.
+pub fn ServerConfig.set(mut config: ServerConfig, name: str, value: u32) fails { ConfigError } {
+    match name {
+        "max_connections" => config.max_connections = value,
+        "handshake_ms" => config.handshake_ms = value,
+        "read_ms" => config.read_ms = value,
+        "write_ms" => config.write_ms = value,
+        "grace_ms" => config.grace_ms = value,
+        _ => fail .InvalidOption,
+    }
+}
+
+/// Parse an IPv4 or IPv6 bind address such as "127.0.0.1", "::1", or "0.0.0.0".
+pub fn ServerConfig.set_bind(mut config: ServerConfig, ip: str) fails { ConfigError } {
+    config.bind = std.sys.IpAddr.parse(ip) catch {
+        std.Malformed { .. } => { fail .InvalidOption }
+    }
+}
+
+/// Omitted fields retain their defaults. Reject misspellings and repeated keys.
+pub fn ServerConfig.from_json(source: str) -> ServerConfig fails { ConfigError } {
+    let value = std.json.Value.parse(source) ?? fail .InvalidJson
+    let .Object { keys, values } = value else { fail .InvalidJson }
+    let config = ServerConfig {}
+    let seen: Set<str> = Set.new()
+    for i in 0..keys.len() {
+        if !seen.insert(keys[i].clone()) { fail .DuplicateSetting }
+        if keys[i] == "bind" {
+            let ip = values[i].as_str() ?? fail .InvalidJson
+            config.set_bind(ip)?
+        } else {
+            let n = values[i].as_u64() ?? fail .InvalidJson
+            if n > std.u32.MAX.to_u64() { fail .InvalidLimits }
+            config.set(keys[i], n.to_u32())?
+        }
+    }
+    config.validate()?
+    config
+}

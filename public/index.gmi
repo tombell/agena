@@ -1,0 +1,6 @@
+# Agena static files
+
+This page is served from public/index.gmi.
+
+=> /posts Read the dynamic field notes
+=> / Home

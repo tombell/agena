@@ -1,0 +1,84 @@
+namespace agena;
+
+pub struct Document {
+    priv content: str
+}
+
+@derive(Copy)
+pub enum DocumentError { InvalidLink, EmbeddedFence }
+
+pub fn Document.new() -> Document { Document { content: "" } }
+
+pub fn Document.render(doc: Document) -> view str from { doc } { doc.content }
+
+pub fn document(doc: Document) -> Response { gemtext(doc.render()) }
+
+priv fn normalize_lines(value: str) -> str {
+    value.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+/// Structural fields occupy one line, even when they contain user input.
+priv fn single_line(value: str) -> str {
+    let result = ""
+    for c in normalize_lines(value).chars() {
+        if c < 32 || (c >= 127 && c <= 159) || c == 8232 || c == 8233 || c == 65279 {
+            result.push(" ")
+        } else {
+            std.text.push_char(mut result, c)
+        }
+    }
+    result
+}
+
+priv fn append_line(mut doc: Document, prefix: str, value: str) {
+    doc.content.push(prefix)
+    doc.content.push(single_line(value))
+    doc.content.push("\n")
+}
+
+pub fn Document.heading(mut doc: Document, title: str) { append_line(mut doc, "# ", title) }
+pub fn Document.subheading(mut doc: Document, title: str) { append_line(mut doc, "## ", title) }
+pub fn Document.minor_heading(mut doc: Document, title: str) { append_line(mut doc, "### ", title) }
+pub fn Document.item(mut doc: Document, value: str) { append_line(mut doc, "* ", value) }
+pub fn Document.quote(mut doc: Document, value: str) { append_line(mut doc, "> ", value) }
+pub fn Document.blank(mut doc: Document) { doc.content.push("\n") }
+
+/// Gemtext has no escape character. Indent markup prefixes by one space.
+pub fn Document.text(mut doc: Document, value: str) {
+    let line = single_line(value)
+    if line.starts_with("#") || line.starts_with("=>") || line.starts_with(">") ||
+        line.starts_with("* ") || line.starts_with("```") {
+        doc.content.push(" ")
+    }
+    doc.content.push(line)
+    doc.content.push("\n")
+}
+
+/// Pass an empty label for a bare link. Validate before changing the document.
+pub fn Document.link(mut doc: Document, target: str, label: str) fails { DocumentError } {
+    if !valid_reference(target) { fail .InvalidLink }
+    doc.content.push("=> ")
+    doc.content.push(target)
+    if !label.is_empty() {
+        doc.content.push(" ")
+        doc.content.push(single_line(label))
+    }
+    doc.content.push("\n")
+}
+
+/// A toggle in column one cannot be represented verbatim inside a block.
+pub fn Document.preformatted(mut doc: Document, content: str, alt: str) fails { DocumentError } {
+    let body = normalize_lines(content)
+    if body.starts_with("```") || body.contains("\n```") { fail .EmbeddedFence }
+    append_line(mut doc, "```", alt)
+    doc.content.push(body)
+    if !body.is_empty() && !body.ends_with("\n") { doc.blank() }
+    doc.content.push("```\n")
+}
+
+/// Only for trusted markup. Keep the next builder operation on its own line.
+pub fn Document.raw(mut doc: Document, markup: str) {
+    let body = normalize_lines(markup)
+    doc.content.push(body)
+    if !body.is_empty() && !body.ends_with("\n") { doc.blank() }
+}

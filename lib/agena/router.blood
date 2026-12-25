@@ -1,0 +1,96 @@
+namespace agena;
+
+@derive(Copy)
+pub enum RouteError { InvalidPattern, DuplicateParameter, Conflict }
+
+priv enum Segment {
+    Literal { value: str }
+    Parameter { name: str }
+    Wildcard { name: str }
+}
+
+priv struct Route<T> {
+    parts: Vec<Segment>
+    id: T
+}
+
+priv fn valid_name(name: str) -> bool {
+    if name.is_empty() || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 95 { return false }
+    }
+    true
+}
+
+priv fn compile_pattern(pattern: str) -> Vec<Segment> fails { RouteError } {
+    if !pattern.starts_with("/") || !uri_chars(pattern) || pattern.contains("?") ||
+        pattern.contains("#") || pattern.contains("[") || pattern.contains("]") {
+        fail .InvalidPattern
+    }
+    let parts: Vec<Segment> = []
+    let names: Set<str> = Set.new()
+    let segments = pattern.split("/")
+    for i in 1..segments.len() {
+        let part = segments[i]
+        let wildcard = part.starts_with("*")
+        if wildcard || part.starts_with(":") {
+            if wildcard && i + 1 != segments.len() { fail .InvalidPattern }
+            let name = part[1..part.len()].clone()
+            if !valid_name(name) { fail .InvalidPattern }
+            if !names.insert(name.clone()) { fail .DuplicateParameter }
+            if wildcard { parts.push(.Wildcard { name }) }
+            else { parts.push(.Parameter { name }) }
+        } else {
+            parts.push(.Literal { value: part.clone() })
+        }
+    }
+    parts
+}
+
+/// The first differing segment determines precedence. Equal shapes conflict
+/// regardless of capture names. Distinct literals cannot match the same path.
+priv fn compare_patterns(left: Vec<Segment>, right: Vec<Segment>) -> Ordering {
+    for i in 0..std.num.min(left.len(), right.len()) {
+        match (left[i], right[i]) {
+            (.Literal { value: a }, .Literal { value: b }) => {
+                if a != b { return std.text.cmp(a, b) }
+            },
+            (.Parameter { .. }, .Parameter { .. }) | (.Wildcard { .. }, .Wildcard { .. }) => (),
+            (.Literal { .. }, _) | (_, .Wildcard { .. }) => return .Less,
+            _ => return .Greater,
+        }
+    }
+    left.len().cmp(right.len())
+}
+
+priv fn matches(parts: Vec<Segment>, path: Vec<str>) -> bool {
+    // The leading slash produces one empty component before the first segment.
+    if path.len() <= parts.len() { return false }
+    for i in 0..parts.len() {
+        let value = path[i + 1]
+        match parts[i] {
+            .Literal { value: expected } => { if value != expected { return false } },
+            .Parameter { .. } => { if value.is_empty() { return false } },
+            .Wildcard { .. } => return true,
+        }
+    }
+    path.len() == parts.len() + 1
+}
+
+priv fn capture(parts: Vec<Segment>, path: Vec<str>, mut req: Request) {
+    for i in 0..parts.len() {
+        match parts[i] {
+            .Literal { .. } => (),
+            .Parameter { name } => req.params.insert(name.clone(), path[i + 1].clone()),
+            .Wildcard { name } => {
+                let tail = ""
+                for j in i + 1..path.len() {
+                    if j > i + 1 { tail.push("/") }
+                    tail.push(path[j])
+                }
+                req.params.insert(name.clone(), move tail)
+            },
+        }
+    }
+}

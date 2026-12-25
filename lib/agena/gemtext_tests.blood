@@ -1,0 +1,62 @@
+namespace agena;
+
+test "gemtext renders a complete document and a Gemini response" {
+    let doc = Document.new()
+    doc.heading("Field notes")
+    doc.blank()
+    doc.subheading("Winter")
+    doc.minor_heading("First snow")
+    doc.text("Snow in 京都 ☃")
+    doc.item("Boots")
+    doc.quote("Keep warm.")
+    doc.link("../kit%20list", "Packing list")?
+    doc.link("gemini://example.org/", "")?
+    doc.blank()
+    doc.blank()
+    doc.raw("=> /next Next\r\n# Appendix")
+    doc.text("End")
+    let expected = "# Field notes\n\n## Winter\n### First snow\nSnow in 京都 ☃\n* Boots\n> Keep warm.\n=> ../kit%20list Packing list\n=> gemini://example.org/\n\n\n=> /next Next\n# Appendix\nEnd\n"
+    assert doc.render() == expected
+    assert rendered(document(doc))? == "20 text/gemini\r\n$expected"
+}
+
+test "gemtext keeps dynamic text and labels from creating markup" {
+    let doc = Document.new()
+    doc.heading("Title\r\n=> /extra")
+    doc.link("/safe", "OK\r# heading\n> quote")?
+    doc.item("One\n* Two")
+    doc.quote("A\r\n\r\nB")
+    for value in ["=>/bad", "#heading", "* item", ">quote", "```toggle", "*\titem", "a * b"] {
+        doc.text(value)
+    }
+    assert doc.render() == "# Title => /extra\n=> /safe OK # heading > quote\n* One * Two\n> A  B\n =>/bad\n #heading\n * item\n >quote\n ```toggle\n * item\na * b\n"
+}
+
+test "gemtext preserves preformatted whitespace and closes each block exactly once" {
+    let doc = Document.new()
+    doc.preformatted("  a\t b  \r\n=> /literal\r\n\r\n", "Art\n=> /extra")?
+    doc.preformatted(" ``` indented", "")?
+    doc.link("/", "Home")?
+    assert doc.render() == "```Art => /extra\n  a\t b  \n=> /literal\n\n```\n```\n ``` indented\n```\n=> / Home\n"
+}
+
+test "gemtext rejects invalid targets and embedded toggles atomically" {
+    let doc = Document.new()
+    doc.text("Start")
+    for target in ["", "/bad path", "/bad%xy", "/x\tlabel", "/ok\r\n=> /injected", "gemini:///missing"] {
+        let invalid = try {
+            doc.link(target, "label")?
+            false
+        } catch { DocumentError.InvalidLink => true, _ => ? }
+        assert invalid
+    }
+    for body in ["```", "line\r```alt", "line\r\n```\n=> /escape"] {
+        let invalid = try {
+            doc.preformatted(body, "")?
+            false
+        } catch { DocumentError.EmbeddedFence => true, _ => ? }
+        assert invalid
+    }
+    doc.heading("End")
+    assert doc.render() == "Start\n# End\n"
+}

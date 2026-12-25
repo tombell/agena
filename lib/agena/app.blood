@@ -1,0 +1,96 @@
+namespace agena;
+
+pub struct App<T> {
+    priv host: str
+    priv port: u16
+    priv routes: Vec<Route<T>>
+}
+
+pub fn App.new<T>(host: str, port: u16) -> App<T> fails { RequestError } {
+    let origin = parse_uri("gemini://$host:$port")?
+    if origin.path != "/" || origin.query is .Some(_) || origin.host != std.text.ascii_lower_str(host) {
+        fail .InvalidUri
+    }
+    App { host: origin.host, port, routes: [] }
+}
+
+pub fn App.route<T>(mut app: App<T>, pattern: str, move id: T) fails { RouteError } {
+    let parts = compile_pattern(pattern)?
+    let at = app.routes.len()
+    for i in 0..app.routes.len() {
+        match compare_patterns(parts, app.routes[i].parts) {
+            .Equal => fail .Conflict,
+            .Less => { at = i; break },
+            .Greater => (),
+        }
+    }
+    app.routes.insert(at, Route { parts, id }) catch {
+        NotFound { .. } => { fail .InvalidPattern }
+    }
+}
+
+/// Exercise a local path and optional query through the same dispatch as TLS.
+pub fn App.request<T>(app: App<T>, target: str, run: (T, Request) -> Response) -> Response {
+    if !target.starts_with("/") { return bad_request() }
+    let line = local_line(app, target)
+    app.handle_as(line, .None) { id, req => run(id, req) }
+}
+
+/// Exercise a local path as an authenticated client certificate identity.
+pub fn App.request_as<T>(app: App<T>, target: str, move identity: Identity,
+    run: (T, Request) -> Response) -> Response
+{
+    if !target.starts_with("/") { return bad_request() }
+    let line = local_line(app, target)
+    app.handle_as(line, .Some(identity)) { id, req => run(id, req) }
+}
+
+priv fn local_line<T>(app: App<T>, target: str) -> str {
+    let port = if app.port == 1965 { "" } else { ":${app.port}" }
+    "gemini://${app.host}$port$target\r\n"
+}
+
+pub fn App.handle<T>(app: App<T>, line: [u8], run: (T, Request) -> Response) -> Response {
+    app.handle_as(line, .None) { id, req => run(id, req) }
+}
+
+pub fn App.handle_as<T>(app: App<T>, line: [u8], move identity: Option<Identity>,
+    run: (T, Request) -> Response) -> Response
+{
+    match resolve(app, line, move identity, { id, req => run(id, req) }) {
+        .Reply(reply) => reply,
+        .Unmatched(_) => not_found(),
+    }
+}
+
+priv enum Outcome { Reply(Response), Unmatched(Request) }
+
+priv fn resolve<T>(app: App<T>, line: [u8], move identity: Option<Identity>,
+    run: (T, Request) -> Response) -> Outcome
+{
+    let req = parse_request(line) catch {
+        RequestError.WrongScheme => { return .Reply(proxy_refused()) },
+        RequestError.InvalidUri | RequestError.TooLong | RequestError.Framing => { return .Reply(bad_request()) },
+    }
+    if req.host != app.host || req.port != app.port { return .Reply(proxy_refused()) }
+    req.identity = move identity
+    let path = req.path.split("/")
+    for route in app.routes {
+        if matches(route.parts, path) {
+            capture(route.parts, path, mut req)
+            return .Reply(run(route.id, req))
+        }
+    }
+    .Unmatched(req)
+}
+
+priv fn not_found() -> Response {
+    .Failure { reason: .NotFound, message: "Not found" }
+}
+
+priv fn bad_request() -> Response { .Failure { reason: .BadRequest, message: "Bad request" } }
+priv fn proxy_refused() -> Response { .Failure { reason: .ProxyRefused, message: "Proxy refused" } }
+
+pub fn handler_failed() -> Response {
+    .Failure { reason: .Temporary, message: "Handler failed" }
+}

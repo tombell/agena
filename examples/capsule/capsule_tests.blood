@@ -1,0 +1,58 @@
+namespace capsule;
+
+test "server rejects unusable limits but allows immediate shutdown" {
+    provide { std.sys.MemFs() } {
+        for flag in ["--port", "--max-connections", "--handshake-ms", "--read-ms", "--write-ms"] {
+            let invalid = try {
+                let _ = options(["cert", "key", flag.clone(), "0"])?
+                false
+            } catch { agena.ConfigError.InvalidLimits | agena.ConfigError.InvalidOption => true, _ => ? }
+            assert invalid
+        }
+        let (host, port, config, _) = options(["cert", "key", "--host", "[::1]", "--bind", "::1", "--port", "21965", "--grace-ms", "0"])?
+        assert host == "[::1]" && port == 21965 && config.grace_ms == 0
+        assert config.bind == .V6(std.sys.Ipv6Addr.LOCALHOST)
+    }
+}
+
+test "explicit limits override the config file in any argument order" {
+    provide { std.sys.MemFs() } {
+        std.sys.write_text("limits.json", r#"{"bind":"::1","read_ms":25,"max_connections":3,"grace_ms":0}"#)?
+        let (_, _, config, _) = options(["cert", "key", "--bind", "127.0.0.1", "--read-ms", "50", "--config", "limits.json", "--grace-ms", "10"])?
+        assert config.bind == .V4(std.sys.Ipv4Addr.LOCALHOST)
+        assert config.max_connections == 3 && config.read_ms == 50 && config.grace_ms == 10
+    }
+}
+
+test "gemtext blog filters titles and safely displays decoded input" {
+    let app = probe("localhost", 1965)?
+    let prompt = app.request("/posts/search") { id, req => dispatch(id, req) }
+    assert agena.testing.capture(prompt)?.meta == "Search post titles"
+    let filtered = app.request("/posts/search?LINK") { id, req => dispatch(id, req) }
+    assert filtered.serialize()?.into_str()? == "20 text/gemini\r\n# Agena field notes\n\n## Matching titles\n> LINK\n=> /posts/links Linking to another page\n\n=> /posts/search Search titles\n=> /posts All posts\n=> / Home\n"
+    let injected = app.request("/posts?x%0D%0A%3D%3E%20/bad") { id, req => dispatch(id, req) }
+    let wire = agena.testing.capture(injected)?.text()?
+    assert wire.contains("> x => /bad\nNo matching posts.")
+    assert !wire.contains("\n=> /bad")
+    let missing = app.request("/posts/missing") { id, req => dispatch(id, req) }
+    assert missing.status() == 51
+}
+
+test "router skips handlers on misses and preserves application responses" {
+    let app = probe("localhost", 1965)?
+    let calls: u64 = 0
+    let missing = app.request("/missing") { _, _ =>
+        calls += 1
+        agena.gemtext("unexpected")
+    }
+    assert missing.status() == 51 && calls == 0
+    let prompt = app.request("/input") { id, req => dispatch(id, req) }
+    assert prompt.status() == 10
+    let answer = app.request("/input?one%20two") { id, req => dispatch(id, req) }
+    assert answer.serialize()?.into_str()? == "20 text/plain; charset=utf-8\r\none two"
+    let anon = app.request("/whoami") { id, req => dispatch(id, req) }
+    assert anon.status() == 60
+    let member = agena.Identity { fingerprint: "abc123", subject: .Some("CN=Ada"), valid: true }
+    let authed = app.request_as("/whoami", move member) { id, req => dispatch(id, req) }
+    assert agena.testing.capture(authed)?.text()? == "Identity: CN=Ada (abc123)\n"
+}
