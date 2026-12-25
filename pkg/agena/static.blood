@@ -84,7 +84,7 @@ priv fn open_static(mount: Mount, req: Request) -> Delivery needs { std.os.Libc 
     defer dir.close_quiet()
     let last = parts.len() - 1
     for i in 1..last {
-        let .Some(name) = component(parts[i]) else { return .Reply(not_found()) }
+        let .Some(name) = component(parts[i]) else { return .Reply(default_not_found()) }
         let child = dir.open_dir_at_nofollow(name)?
         let old = std.mem.replace(mut dir, move child)
         old.close_quiet()
@@ -92,7 +92,7 @@ priv fn open_static(mount: Mount, req: Request) -> Delivery needs { std.os.Libc 
     let name = if parts[last].is_empty() {
         mount.options.index.clone()
     } else {
-        let .Some(leaf) = component(parts[last]) else { return .Reply(not_found()) }
+        let .Some(leaf) = component(parts[last]) else { return .Reply(default_not_found()) }
         leaf
     }
     let stat = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) catch {
@@ -105,7 +105,7 @@ priv fn open_static(mount: Mount, req: Request) -> Delivery needs { std.os.Libc 
     }
     let kind = std.sys.stat_meta(stat).kind
     if kind == .Dir && !req.path.ends_with("/") { return directory_redirect(req) }
-    if kind != .File { return .Reply(not_found()) }
+    if kind != .File { return .Reply(default_not_found()) }
     let flags = std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow()
     let fd = dir.open_at_bytes(name, flags, 0)?
     let info = try { std.sys.stat_meta(fd.fstat()?) } catch {
@@ -116,7 +116,7 @@ priv fn open_static(mount: Mount, req: Request) -> Delivery needs { std.os.Libc 
     }
     if info.kind != .File {
         std.os.close_quiet(move fd)
-        return .Reply(not_found())
+        return .Reply(default_not_found())
     }
     .File { mime: media_type(name), body: FileBody { fd, remaining: info.len } }
 }
@@ -149,14 +149,14 @@ priv fn static_reply(mounts: Vec<Mount>, req: Request) -> Delivery needs { std.o
         if (req.path == prefix || req.path.starts_with("$prefix/")) &&
             (best == mounts.len() || prefix.len() > mounts[best].prefix.len()) { best = i }
     }
-    if best == mounts.len() { return .Reply(not_found()) }
+    if best == mounts.len() { return .Reply(default_not_found()) }
     let mount = mounts[best]
     if req.path == mount.prefix { return directory_redirect(req) }
     open_static(mount, req) catch {
         err => {
             if err.code == std.os.ENOENT || err.code == std.os.ENOTDIR || err.code == std.os.ELOOP ||
                 err.code == std.os.EACCES || err.code == std.os.EPERM || err.code == std.os.ENAMETOOLONG {
-                return .Reply(not_found())
+                return .Reply(default_not_found())
             }
             .Reply(handler_failed())
         }
@@ -197,7 +197,7 @@ pub fn StaticSite.request_as<T>(site: StaticSite<T>, target: str, move identity:
 priv fn static_request_as<T>(site: StaticSite<T>, target: str, move identity: Option<Identity>,
     run: (T, Request) -> Response) -> Response needs { std.os.Libc }
 {
-    if !target.starts_with("/") { return bad_request() }
+    if !target.starts_with("/") { return default_bad_request() }
     let line = local_line(site.app, target)
     let outcome = resolve(site.app, line, move identity, { id, req => run(id, req) })
     match deliver(move outcome, site.mounts) {

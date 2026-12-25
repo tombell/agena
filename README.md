@@ -26,24 +26,40 @@ To try the full example (blog, search input, `/whoami`, static files):
 blood build capsule.main -o agena
 ./agena --help
 ./agena --request /posts
-./agena --request /assets/ --public ./public
+./agena --request /assets/ --public ./examples/capsule/public
 ```
 
 ## Using Agena in a project
 
-Agena is currently a local Blood workspace library. Copy `lib/` and the starter into a new directory:
+Add `agena` (and optionally `agena.testing` for tests) from Git in your Blood project:
 
 ```fish
-mkdir ../my-capsule
-cp -R lib ../my-capsule/lib
-cp -R examples/hello ../my-capsule/app
-cd ../my-capsule
-printf '%s\n' 'Workspace { toolchain: "0.0.20", members: ["lib/*", "app"] }' > workspace.blood
+blood pkg add github:tombell/agena@v0.1.0 --path pkg/agena
+blood pkg add github:tombell/agena@v0.1.0 --path pkg/agena/testing --test
 blood pkg lock
-blood test app
 ```
 
-See [examples/hello/package.blood](examples/hello/package.blood) and [examples/capsule/package.blood](examples/capsule/package.blood) for the required dependency grants.
+Or declare them directly in `package.blood` (add `ffi: Ffi {}` if your app calls `listen` or serves static files):
+
+```blood
+Package {
+    name: "my-capsule"
+    entry: "my_capsule.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "agena", source: .Git { url: "https://github.com/tombell/agena", tag: "v0.1.0", path: "pkg/agena" }, caps: [.Fs, .Net], allow_ffi: true }
+    ]
+    test_deps: [
+        Dep { name: "agena.testing", source: .Git { url: "https://github.com/tombell/agena", tag: "v0.1.0", path: "pkg/agena/testing" }, caps: [.Fs, .Net], allow_ffi: true }
+    ]
+    grants: [
+        Grant { via: ["agena", "tls"], caps: [.Fs] }
+        Grant { via: ["agena", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+```
+
+For local development inside a workspace, copy `pkg/` into your workspace (`members: ["pkg/**", "app"]`) and omit `source` and `grants` as in [examples/hello/package.blood](examples/hello/package.blood).
 
 ## Routing and handlers
 
@@ -65,10 +81,13 @@ pub fn main() -> u8 {
         app.listen("cert.pem", "key.pem", config) { page, req =>
             match page {
                 .Home => agena.gemtext("# Hello, Gemini!\n"),
-                .Post => agena.text(req.param("slug") ?? "missing"),
+                .Post => {
+                    let .Some(slug) = req.param("slug") else { return agena.not_found("Post not found") }
+                    agena.text("Post: $slug\n")
+                },
                 .Search => {
-                    let answer = req.input() ?? return agena.handler_failed()
-                    let .Some(q) = answer else { return .Input { prompt: "Search" } }
+                    let answer = req.input() ?? return agena.bad_request("Invalid UTF-8 input")
+                    let .Some(q) = answer else { return agena.input("Search") }
                     agena.text("Results for: $q\n")
                 },
             }
@@ -170,7 +189,7 @@ Fetch from another terminal:
 gemget --header --quiet --insecure -o - gemini://localhost/
 ```
 
-Pass `--config examples/capsule/server.json`, `--bind ::1 --host '[::1]'`, `--port`, or `--public ./public` to customize the server.
+Pass `--config examples/capsule/server.json`, `--bind ::1 --host '[::1]'`, `--port`, or `--public ./examples/capsule/public` to customize the server.
 
 ## Documentation
 

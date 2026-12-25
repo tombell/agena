@@ -26,7 +26,7 @@ priv fn posts() -> Vec<Post> {
 
 priv fn post_index(req: agena.Request) -> agena.Response fails { agena.DocumentError } {
     let input = req.input() catch {
-        std.Malformed { .. } => { return .Failure { reason: .BadRequest, message: "Invalid UTF-8 input" } }
+        std.Malformed { .. } => { return agena.bad_request("Invalid UTF-8 input") }
     }
     let query = input ?? ""
     let filter = std.text.lower(query)
@@ -73,5 +73,5 @@ priv fn post_page(req: agena.Request) -> agena.Response fails { agena.DocumentEr
             return agena.document(doc)
         }
     }
-    .Failure { reason: .NotFound, message: "Post not found" }
+    agena.not_found("Post not found")
 }

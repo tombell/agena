@@ -16,7 +16,7 @@ Blood `0.0.20`'s native `tls` package is **pre-alpha and unaudited**. Do not exp
 
 We verified an OpenSSL FFI backend in Blood `0.0.20` using `extern service` and a small C shim dispatching into `agena.App.handle_as(line, identity, run)`. The shim negotiated TLS 1.2 and TLS 1.3 (tested against OpenSSL 4.1.1 and macOS Python's LibreSSL 2.8.3), accepted self-signed client certificates via a TOFU verify callback, validated `notBefore`/`notAfter`, and populated `agena.Identity` with the lowercase SHA-256 certificate fingerprint and CN.
 
-Because Blood's manifest requires platform-specific `-I` / `-L` flags for non-standard prefixes (such as Homebrew on macOS), OpenSSL is not a default dependency of `lib/agena`. For internet-facing deployments today, terminate TLS with an audited proxy in front of Agena or wrap `App.handle_as` with an OpenSSL FFI listener for your target platform.
+Because Blood's manifest requires platform-specific `-I` / `-L` flags for non-standard prefixes (such as Homebrew on macOS), OpenSSL is not a default dependency of `pkg/agena`. For internet-facing deployments today, terminate TLS with an audited proxy in front of Agena or wrap `App.handle_as` with an OpenSSL FFI listener for your target platform.
 
 ## Interoperability and limitations
 
@@ -30,8 +30,8 @@ Because Blood's manifest requires platform-specific `-I` / `-L` flags for non-st
 
 | Package | Purpose |
 |---|---|
-| [lib/agena](../lib/agena) | Protocol, router, Gemtext, static files, and native TLS runtime |
-| [lib/agena.testing](../lib/agena.testing) | In-memory response capture for application tests |
+| [pkg/agena](../pkg/agena) | Protocol, router, Gemtext, static files, and native TLS runtime |
+| [pkg/agena/testing](../pkg/agena/testing) | In-memory response capture for application tests |
 | [examples/hello](../examples/hello) | Minimal two-route starter and test |
 | [examples/capsule](../examples/capsule) | Full server, blog, input prompt, `/whoami`, and static files example |
 

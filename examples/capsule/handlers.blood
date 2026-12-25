@@ -18,14 +18,14 @@ priv fn probe(host: str, port: u16) -> agena.App<Handler> fails { agena.RequestE
 priv fn dispatch(handler: Handler, req: agena.Request) -> agena.Response {
     match handler {
         .Hello => agena.gemtext("# Hello, Gemini!\n"),
-        .Search if req.query is .None => .Input { prompt: "Search post titles" },
+        .Search if req.query is .None => agena.input("Search post titles"),
         .Posts | .Search => post_index(req) ?? agena.handler_failed(),
         .Post => post_page(req) ?? agena.handler_failed(),
         .Input => {
             let input = req.input() catch {
-                std.Malformed { .. } => { return .Failure { reason: .BadRequest, message: "Invalid UTF-8 input" } }
+                std.Malformed { .. } => { return agena.bad_request("Invalid UTF-8 input") }
             }
-            let .Some(answer) = input else { return .Input { prompt: "Enter some text" } }
+            let .Some(answer) = input else { return agena.input("Enter some text") }
             agena.text(answer)
         },
         .Greet => {

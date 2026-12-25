@@ -14,7 +14,7 @@ Agena's protocol, router, and Gemtext layers run in memory without host capabili
 ## Response serialization
 
 - `Response.status()` returns the numeric status code. `Response.serialize()` validates metadata and writes the wire buffer.
-- Only `Response.Success` carries a body. Helpers: `gemtext`, `text`, `document`, `handler_failed`, `certificate_required`, `unauthorised`, `invalid_certificate`.
+- Only `Response.Success` carries a body. Helpers: `input`, `sensitive_input`, `gemtext`, `text`, `bytes`, `document`, `redirect`, `permanent_redirect`, `temporary_failure`, `handler_failed`, `slow_down`, `permanent_failure`, `not_found`, `bad_request`, `certificate_required`, `unauthorised`, `invalid_certificate`.
 - Metadata is capped at 1,024 UTF-8 bytes and rejects control characters (including CR/LF and C1 controls) to prevent header injection. Empty failure messages omit the trailing space.
 - `Success` validates RFC 2045 MIME types. `Redirect` and `PermanentRedirect` validate URI references.
 

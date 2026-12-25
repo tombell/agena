@@ -39,4 +39,4 @@ JSON parsing rejects unknown keys, duplicate keys, invalid IP literals, negative
 
 ## Manifest and capability requirements
 
-`lib/agena` bundles the native server and descriptor-relative file APIs, so Blood checks its `.Fs`, `.Net`, and `allow_ffi: true` dependency grants even when calling only the in-memory router. Binaries that provide `std.os.Libc` (for `listen` or `StaticSite.request`) also require `ffi: Ffi {}` in their own `package.blood`.
+`pkg/agena` bundles the native server and descriptor-relative file APIs, so Blood checks its `.Fs`, `.Net`, and `allow_ffi: true` dependency grants even when calling only the in-memory router. Binaries that provide `std.os.Libc` (for `listen` or `StaticSite.request`) also require `ffi: Ffi {}` in their own `package.blood`.

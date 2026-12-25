@@ -31,7 +31,7 @@ pub fn App.route<T>(mut app: App<T>, pattern: str, move id: T) fails { RouteErro
 
 /// Exercise a local path and optional query through the same dispatch as TLS.
 pub fn App.request<T>(app: App<T>, target: str, run: (T, Request) -> Response) -> Response {
-    if !target.starts_with("/") { return bad_request() }
+    if !target.starts_with("/") { return default_bad_request() }
     let line = local_line(app, target)
     app.handle_as(line, .None) { id, req => run(id, req) }
 }
@@ -40,7 +40,7 @@ pub fn App.request<T>(app: App<T>, target: str, run: (T, Request) -> Response) -
 pub fn App.request_as<T>(app: App<T>, target: str, move identity: Identity,
     run: (T, Request) -> Response) -> Response
 {
-    if !target.starts_with("/") { return bad_request() }
+    if !target.starts_with("/") { return default_bad_request() }
     let line = local_line(app, target)
     app.handle_as(line, .Some(identity)) { id, req => run(id, req) }
 }
@@ -59,7 +59,7 @@ pub fn App.handle_as<T>(app: App<T>, line: [u8], move identity: Option<Identity>
 {
     match resolve(app, line, move identity, { id, req => run(id, req) }) {
         .Reply(reply) => reply,
-        .Unmatched(_) => not_found(),
+        .Unmatched(_) => default_not_found(),
     }
 }
 
@@ -70,7 +70,7 @@ priv fn resolve<T>(app: App<T>, line: [u8], move identity: Option<Identity>,
 {
     let req = parse_request(line) catch {
         RequestError.WrongScheme => { return .Reply(proxy_refused()) },
-        RequestError.InvalidUri | RequestError.TooLong | RequestError.Framing => { return .Reply(bad_request()) },
+        RequestError.InvalidUri | RequestError.TooLong | RequestError.Framing => { return .Reply(default_bad_request()) },
     }
     if req.host != app.host || req.port != app.port { return .Reply(proxy_refused()) }
     req.identity = move identity
@@ -84,13 +84,10 @@ priv fn resolve<T>(app: App<T>, line: [u8], move identity: Option<Identity>,
     .Unmatched(req)
 }
 
-priv fn not_found() -> Response {
-    .Failure { reason: .NotFound, message: "Not found" }
-}
-
-priv fn bad_request() -> Response { .Failure { reason: .BadRequest, message: "Bad request" } }
+priv fn default_not_found() -> Response { not_found("Not found") }
+priv fn default_bad_request() -> Response { bad_request("Bad request") }
 priv fn proxy_refused() -> Response { .Failure { reason: .ProxyRefused, message: "Proxy refused" } }
 
 pub fn handler_failed() -> Response {
-    .Failure { reason: .Temporary, message: "Handler failed" }
+    temporary_failure("Handler failed")
 }

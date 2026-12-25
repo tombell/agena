@@ -7,22 +7,25 @@ priv fn rendered(reply: Response) -> str fails { ResponseError, std.Malformed } 
 test "protocol emits exact headers and preserves arbitrary binary payloads" {
     assert rendered(gemtext("# Hello\n"))? == "20 text/gemini\r\n# Hello\n"
     assert rendered(text("hi"))? == "20 text/plain; charset=utf-8\r\nhi"
-    let reply: Response = .Success { mime: "image/png", body: [0, 255, 10] }
-    let wire = reply.serialize()?
+    let wire = bytes("image/png", [0, 255, 10]).serialize()?
     assert wire.to_str_range(0, 14)? == "20 image/png\r\n"
     assert wire.len() == 17
     assert wire.view_of()[14] == 0 && wire.view_of()[15] == 255 && wire.view_of()[16] == 10
 }
 
 test "protocol serializes bodyless status families and optional messages" {
-    assert rendered(.Input { prompt: "Name?" })? == "10 Name?\r\n"
-    assert rendered(.SensitiveInput { prompt: "PIN" })? == "11 PIN\r\n"
-    assert rendered(.Redirect { location: "../new" })? == "30 ../new\r\n"
-    assert rendered(.PermanentRedirect { location: "gemini://example.org/" })? == "31 gemini://example.org/\r\n"
-    assert rendered(.SlowDown { seconds: 12 })? == "44 12\r\n"
+    assert rendered(input("Name?"))? == "10 Name?\r\n"
+    assert rendered(sensitive_input("PIN"))? == "11 PIN\r\n"
+    assert rendered(redirect("../new"))? == "30 ../new\r\n"
+    assert rendered(permanent_redirect("gemini://example.org/"))? == "31 gemini://example.org/\r\n"
+    assert rendered(temporary_failure("Busy"))? == "40 Busy\r\n"
+    assert rendered(slow_down(12))? == "44 12\r\n"
+    assert rendered(permanent_failure("Broken"))? == "50 Broken\r\n"
+    assert rendered(not_found("Missing"))? == "51 Missing\r\n"
+    assert rendered(bad_request("Malformed"))? == "59 Malformed\r\n"
     assert rendered(.Failure { reason: .Unavailable, message: "" })? == "41\r\n"
     assert rendered(.Failure { reason: .Gone, message: "Removed" })? == "52 Removed\r\n"
-    assert rendered(.Failure { reason: .CertificateRequired, message: "Sign in" })? == "60 Sign in\r\n"
+    assert rendered(certificate_required("Sign in"))? == "60 Sign in\r\n"
 }
 
 priv fn rejected(reply: Response) -> bool {

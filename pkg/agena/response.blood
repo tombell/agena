@@ -34,12 +34,52 @@ pub enum Response {
     Failure { reason: Failure, message: str }
 }
 
+pub fn input(prompt: str) -> Response {
+    .Input { prompt: prompt.clone() }
+}
+
+pub fn sensitive_input(prompt: str) -> Response {
+    .SensitiveInput { prompt: prompt.clone() }
+}
+
 pub fn gemtext(content: str) -> Response {
     .Success { mime: "text/gemini", body: std.bytes.of_str(content) }
 }
 
 pub fn text(content: str) -> Response {
     .Success { mime: "text/plain; charset=utf-8", body: std.bytes.of_str(content) }
+}
+
+pub fn bytes(mime: str, move body: Vec<u8>) -> Response {
+    .Success { mime: mime.clone(), body }
+}
+
+pub fn redirect(location: str) -> Response {
+    .Redirect { location: location.clone() }
+}
+
+pub fn permanent_redirect(location: str) -> Response {
+    .PermanentRedirect { location: location.clone() }
+}
+
+pub fn temporary_failure(message: str) -> Response {
+    .Failure { reason: .Temporary, message: message.clone() }
+}
+
+pub fn slow_down(seconds: u64) -> Response {
+    .SlowDown { seconds }
+}
+
+pub fn permanent_failure(message: str) -> Response {
+    .Failure { reason: .Permanent, message: message.clone() }
+}
+
+pub fn not_found(message: str) -> Response {
+    .Failure { reason: .NotFound, message: message.clone() }
+}
+
+pub fn bad_request(message: str) -> Response {
+    .Failure { reason: .BadRequest, message: message.clone() }
 }
 
 pub fn certificate_required(message: str) -> Response {
