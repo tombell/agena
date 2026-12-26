@@ -41,15 +41,7 @@ blood build capsule.main -o agena
 
 ## Using Agena in a project
 
-Add `agena` (and optionally `agena.testing` for tests) from Git in your Blood project:
-
-```fish
-blood pkg add github:tombell/agena@v0.1.0 --path pkg/agena
-blood pkg add github:tombell/agena@v0.1.0 --path pkg/agena/testing --test
-blood pkg lock
-```
-
-Or declare them directly in `package.blood` (add `ffi: Ffi {}` if your app calls `listen` or serves static files):
+Add `agena` in your `package.blood` (include `ffi: Ffi {}` if your app calls `listen` or serves static files), then run `blood pkg lock`:
 
 ```blood
 Package {
@@ -57,10 +49,7 @@ Package {
     entry: "my_capsule.main"
     ffi: Ffi {}
     deps: [
-        Dep { name: "agena", source: .Git { url: "https://github.com/tombell/agena", tag: "v0.1.0", path: "pkg/agena" }, caps: [.Fs, .Net], allow_ffi: true }
-    ]
-    test_deps: [
-        Dep { name: "agena.testing", source: .Git { url: "https://github.com/tombell/agena", tag: "v0.1.0", path: "pkg/agena/testing" }, caps: [.Fs, .Net], allow_ffi: true }
+        Dep { name: "agena", source: .Git { url: "https://github.com/tombell/agena", tag: "v0.1.0", path: "pkg/agena" }, caps: [.Clock, .Fs, .Net, .Process, .Random], allow_ffi: true }
     ]
     grants: [
         Grant { via: ["agena", "tls"], caps: [.Fs] }
@@ -69,7 +58,7 @@ Package {
 }
 ```
 
-For local development inside a workspace, copy `pkg/` into your workspace (`members: ["pkg/**", "app"]`) and omit `source` and `grants` as in [examples/hello/package.blood](examples/hello/package.blood).
+For local development inside a workspace (including `agena.testing`), copy `pkg/` into your workspace (`members: ["pkg/**", "app"]`) and omit `source` and `grants` as in [examples/hello/package.blood](examples/hello/package.blood).
 
 ## Routing and handlers
 
