@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="216" viewBox="0 0 960 216" role="img" aria-labelledby="title">
+  <title id="title">Agena</title>
+  <path fill="#101e30" d="M0 0h960v216H0z"/>
+  <g fill="#f9f5e9" fill-rule="evenodd" transform="translate(52 49)">
+    <path d="M0 104 39 0h28l39 104H81l-7-21H31l-7 21Zm37-40h31L53 19Z"/>
+    <path d="M166 28h22v70q0 37-41 37-22 0-36-11l10-15q11 8 25 8 20 0 20-19v-5q-8 11-24 11c-21 0-34-16-34-39s14-39 34-39q16 0 24 12Zm-17 16c-12 0-18 9-18 21s6 21 18 21 18-9 18-21-6-21-18-21Z"/>
+    <path d="M277 72h-54q2 17 20 17 11 0 20-9l12 12q-12 14-34 14c-25 0-41-16-41-40 0-23 16-40 39-40 26 0 40 18 38 46Zm-54-14h32q-1-15-16-15-13 0-16 15Z"/>
+    <path d="M289 28h22v11q8-13 25-13 27 0 27 30v48h-23V61q0-16-13-16-15 0-15 17v42h-23Z"/>
+    <path d="M375 83q0-23 32-25l18-1v-2q0-12-15-12-13 0-25 8l-7-15q14-10 35-10 34 0 34 30v48h-21v-9q-8 11-25 11-26 0-26-23Zm50-12-14 1q-14 1-14 10 0 8 11 8 17 0 17-16Z"/>
+  </g>
+  <circle cx="745" cy="108" r="83" fill="#e44732"/>
+  <g transform="translate(743 108) rotate(-19)" fill="#f9f5e9" stroke="#101e30" stroke-width="3" stroke-linejoin="round">
+    <path d="M-159-17q21 2 35 10V7q-14 8-35 10Z"/>
+    <path d="M-126-16h19v32h-19zM-115-25H88v50h-203z"/>
+    <path fill="#101e30" d="M-107-24h26v48h-26zM48-24h20v48H48z"/>
+    <path d="M-73-24v48M39-24v48M-73 13H39M-116-10h34v20h-34z"/>
+    <path d="M-99-25v-9h27v9M-99 25v9h27v-9M76-25l22-27M76 25l22 27"/>
+    <path d="M88-18h17l40-14v64l-40-14H88z"/>
+    <path fill="#101e30" stroke="#f9f5e9" stroke-width="4" d="M105-16v32l38 13V-29Z"/>
+    <path d="M141-34h7v68h-7z"/>
+    <path stroke="#f9f5e9" d="M116 0h46"/>
+  </g>
+</svg>

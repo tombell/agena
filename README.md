@@ -1,4 +1,4 @@
-# Agena
+# ![Agena](docs/assets/banner.svg)
 
 A Gemini capsule framework for Blood `0.0.20`.
 
