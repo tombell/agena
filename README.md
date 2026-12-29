@@ -1,5 +1,7 @@
 # ![Agena](docs/assets/banner.svg)
 
+[![BloodPkg](https://bloodpkg.org/badge/tombell/agena.svg)](https://bloodpkg.org/pkg/tombell/agena/)
+
 A Gemini capsule framework for Blood `0.0.20`.
 
 Agena provides Gemini request/response handling, path routing, a safe Gemtext builder, static file serving, client certificate identity support, in-memory testing, and a concurrent TLS 1.3 server.
